@@ -1107,17 +1107,21 @@ async function handleRescheduleConfirm(phone, body, session) {
       message += `📅 ${formatDateLong(ctx.selected_date)} at ${ctx.selected_time}\n\n`;
       message += `What would you like to do next?\n\n`;
       message += `1 - See my appointment\n`;
-      message += `2 - Book another\n`;
+      message += `2 - Reschedule\n`;
+      message += `3 - Cancel\n`;
+      message += `4 - Book another\n`;
 
       // Set menu state
       await sessionService.setSession(phone, {
         role: 'client',
-        state: 'menu_rescheduled',
-        tenant_id: tenant_id,
+        state: 'menu',
+        tenant_id: session.tenant_id,
         context: {
-          returning: true,
-          preferred_tenant_id: tenant_id
-        }
+          client_name: client.name,
+          returning_client: true,
+          has_upcoming_appointment: !!upcoming,
+          upcoming_appointment: upcoming,
+        },
       });
 
       message += `\nType the number to proceed.`;

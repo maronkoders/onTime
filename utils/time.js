@@ -22,10 +22,10 @@ function toUTC(harareDate) {
 
 function formatTime(date) {
   const d = typeof date === 'string' ? new Date(date) : date;
-  // After toHarareTime conversion, use local hours (getHours) not UTC (getUTCHours)
-  // because the Date timestamp has already been adjusted
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
+  // After toHarareTime conversion, the UTC components hold Harare local time
+  // regardless of the host machine's timezone
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
   return `${hh}:${mm}`;
 }
 
