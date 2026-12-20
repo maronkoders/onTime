@@ -1,24 +1,27 @@
 /**
  * WhatsApp Provider Configuration
- * Switches between Twilio and WhatsApp Web (whatsapp-web.js)
+ * Switches between Baileys (lightweight WebSocket), Twilio, and WhatsApp Web (Puppeteer)
  *
- * Set WHATSAPP_PROVIDER=twilio or WHATSAPP_PROVIDER=whatsapp-web in .env
+ * Set WHATSAPP_PROVIDER=baileys, twilio, or whatsapp-web in .env
  */
 
 const logger = require('../utils/logger');
 
-const PROVIDER = process.env.WHATSAPP_PROVIDER || 'twilio';
+const RAW_PROVIDER = (process.env.WHATSAPP_PROVIDER || 'baileys').trim().toLowerCase();
 
-const VALID_PROVIDERS = ['twilio', 'whatsapp-web'];
+const VALID_PROVIDERS = ['baileys', 'twilio', 'whatsapp-web'];
 
-if (!VALID_PROVIDERS.includes(PROVIDER)) {
-  logger.warn(`Invalid WHATSAPP_PROVIDER: ${PROVIDER}. Falling back to 'twilio'`);
+if (!VALID_PROVIDERS.includes(RAW_PROVIDER)) {
+  logger.warn(`Invalid WHATSAPP_PROVIDER: ${RAW_PROVIDER}. Falling back to 'baileys'`);
 }
 
+const provider = VALID_PROVIDERS.includes(RAW_PROVIDER) ? RAW_PROVIDER : 'baileys';
+
 const config = {
-  provider: VALID_PROVIDERS.includes(PROVIDER) ? PROVIDER : 'twilio',
-  isTwilio: PROVIDER === 'twilio',
-  isWhatsAppWeb: PROVIDER === 'whatsapp-web',
+  provider,
+  isBaileys: provider === 'baileys',
+  isTwilio: provider === 'twilio',
+  isWhatsAppWeb: provider === 'whatsapp-web',
 };
 
 logger.info(`WhatsApp provider configured: ${config.provider}`);

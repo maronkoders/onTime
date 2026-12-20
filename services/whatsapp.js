@@ -1,43 +1,44 @@
 /**
  * WhatsApp Service Provider Factory
- * Automatically switches between Twilio and WhatsApp Web based on WHATSAPP_PROVIDER env var
- *
- * Usage: All controllers import from this file. No changes needed when switching providers.
- *
- * Providers:
- * - 'twilio': Uses Twilio API (cloud-based, requires credentials)
- * - 'whatsapp-web': Uses whatsapp-web.js (local browser, free, uses your phone's WhatsApp)
+ * Automatically switches between Baileys (recommended lightweight provider),
+ * Twilio, and legacy WhatsApp Web (Puppeteer) based on WHATSAPP_PROVIDER env var.
  */
 
 const provider = require('../config/whatsappProvider');
 const logger = require('../utils/logger');
 
-// Import both providers
-const twilioService = require('./whatsappTwilio');
-const whatsappWebService = require('./whatsappWeb');
+let activeService = null;
 
-/**
- * Send a WhatsApp message using the configured provider
- * @param {string} to - Phone number (with or without whatsapp: prefix)
- * @param {string} body - Message text
- * @returns {Promise<object>} - Message result
- */
-async function sendMessage(to, body) {
-  if (provider.isWhatsAppWeb) {
-    return whatsappWebService.sendMessage(to, body);
+function getProviderService() {
+  if (activeService) return activeService;
+
+  if (provider.isBaileys) {
+    activeService = require('./whatsappBaileys');
+  } else if (provider.isWhatsAppWeb) {
+    activeService = require('./whatsappWeb');
+  } else {
+    activeService = require('./whatsappTwilio');
   }
-  // Default to Twilio
-  return twilioService.sendMessage(to, body);
+  return activeService;
 }
 
 /**
- * Initialize the WhatsApp provider (mainly for WhatsApp Web)
- * @param {Function} onMessageReceived - Callback for incoming messages (WhatsApp Web only)
+ * Send a WhatsApp message using the configured provider
+ */
+async function sendMessage(to, body) {
+  return getProviderService().sendMessage(to, body);
+}
+
+/**
+ * Initialize the WhatsApp provider (for Baileys and WhatsApp Web)
  */
 function initialize(onMessageReceived) {
-  if (provider.isWhatsAppWeb) {
+  if (provider.isBaileys) {
+    logger.info('Initializing lightweight Baileys WhatsApp provider...');
+    getProviderService().initialize(onMessageReceived);
+  } else if (provider.isWhatsAppWeb) {
     logger.info('Initializing WhatsApp Web provider...');
-    whatsappWebService.initialize(onMessageReceived);
+    getProviderService().initialize(onMessageReceived);
   } else {
     logger.info('Using Twilio provider (no initialization needed)');
   }
@@ -47,10 +48,10 @@ function initialize(onMessageReceived) {
  * Get provider status
  */
 function getStatus() {
-  if (provider.isWhatsAppWeb) {
+  if (provider.isBaileys || provider.isWhatsAppWeb) {
     return {
-      provider: 'whatsapp-web',
-      ...whatsappWebService.getStatus(),
+      provider: provider.provider,
+      ...getProviderService().getStatus(),
     };
   }
   return {
@@ -60,13 +61,27 @@ function getStatus() {
 }
 
 /**
- * Get the latest QR code
+ * Get the latest QR code string (if awaiting scan)
  */
 function getLatestQr() {
-  if (provider.isWhatsAppWeb) {
-    return whatsappWebService.getLatestQr();
+  if (provider.isBaileys || provider.isWhatsAppWeb) {
+    return getProviderService().getLatestQr();
   }
   return null;
+}
+
+/**
+ * Destroy session (and clear stored credentials) to force a fresh QR code
+ */
+async function resetSession(onMessageReceived) {
+  const svc = getProviderService();
+  if (provider.isBaileys) {
+    await svc.destroy({ clearAuth: true });
+    svc.initialize(onMessageReceived);
+  } else if (provider.isWhatsAppWeb) {
+    await svc.destroy();
+    svc.initialize(onMessageReceived);
+  }
 }
 
 module.exports = {
@@ -74,5 +89,6 @@ module.exports = {
   initialize,
   getStatus,
   getLatestQr,
-  provider, // Expose provider config for advanced usage
+  resetSession,
+  provider,
 };

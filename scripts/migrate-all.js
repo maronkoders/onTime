@@ -19,7 +19,8 @@ const migrations = [
   {
     name: 'Subscription Fees',
     file: 'migration_subscription_fees.sql',
-    description: 'Creates subscription_fees table with default plans'
+    description: 'Creates subscription_fees table with default plans',
+    seedFunction: deduplicateSubscriptionFees
   },
   {
     name: 'Subscriptions',
@@ -43,6 +44,11 @@ const migrations = [
     description: 'Adds reschedule_count column to appointments table'
   },
   {
+    name: 'Appointments Updated At',
+    file: 'migration_appointments_updated_at.sql',
+    description: 'Adds updated_at column to appointments table (needed for rescheduling)'
+  },
+  {
     name: 'Super Admins',
     file: 'migration_super_admins.sql',
     description: 'Creates super_admins table for web dashboard authentication',
@@ -52,6 +58,12 @@ const migrations = [
     name: 'Customer Reminders Setting',
     file: 'migration_customer_reminders.sql',
     description: 'Adds send_customer_reminders column to tenants table'
+  },
+  {
+    name: 'WhatsApp Baileys Auth State',
+    file: 'migration_whatsapp_auth.sql',
+    description: 'Creates whatsapp_auth_state table for persistent Baileys sessions in PostgreSQL',
+    seedFunction: ensureSystemSettingsDescription
   }
 ];
 
@@ -121,6 +133,19 @@ async function seedSubscriptions() {
   }
   
   console.log(`     ✅ Seeded: ${seededCount}, Skipped: ${skippedCount}`);
+}
+
+async function deduplicateSubscriptionFees() {
+  await db.query(`
+    DELETE FROM subscription_fees a
+    USING subscription_fees b
+    WHERE a.id > b.id AND a.name = b.name
+  `);
+  await db.query('CREATE UNIQUE INDEX IF NOT EXISTS idx_subscription_fees_name ON subscription_fees(name)');
+}
+
+async function ensureSystemSettingsDescription() {
+  await db.query('ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS description TEXT');
 }
 
 async function seedSuperAdmins() {

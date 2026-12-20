@@ -9,15 +9,41 @@ const logger = require('../utils/logger');
 // Without this, pg uses the local machine timezone, causing offset bugs
 types.setTypeParser(1114, (str) => new Date(str + 'Z'));
 
-// Debug: Log what DATABASE_URL looks like
-const dbUrl = process.env.DATABASE_URL;
-logger.info(`DATABASE_URL type: ${typeof dbUrl}`);
-logger.info(`DATABASE_URL length: ${dbUrl ? dbUrl.length : 0}`);
-logger.info(`DATABASE_URL starts with: ${dbUrl ? dbUrl.substring(0, 30) : 'undefined'}...`);
+const dbUrl = process.env.DATABASE_URL || '';
+
+function shouldUseSsl(url) {
+  if (!url) return false;
+  if (process.env.DB_SSL === 'false') return false;
+  if (process.env.DB_SSL === 'true') return true;
+  if (/sslmode=disable/i.test(url)) return false;
+  if (/sslmode=(require|verify-ca|verify-full)/i.test(url)) return true;
+  // Enable SSL automatically for any non-local hosted PostgreSQL (Neon, Render, Supabase, Railway, Aiven, etc.)
+  const isLocal = /@(localhost|127\.0\.0\.1|::1)(:|\/|$)/i.test(url);
+  return !isLocal;
+}
+
+const useSsl = shouldUseSsl(dbUrl);
+
+function sanitizeConnectionString(url) {
+  if (!url) return url;
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.delete('channel_binding');
+    if (useSsl) parsed.searchParams.delete('sslmode');
+    return parsed.toString();
+  } catch (_) {
+    return url;
+  }
+}
+
+logger.info(`PostgreSQL pool configured (SSL: ${useSsl ? 'enabled' : 'disabled'})`);
 
 const pool = new Pool({
-  connectionString: dbUrl,
-  ssl: dbUrl && dbUrl.includes('railway') ? { rejectUnauthorized: false } : false
+  connectionString: sanitizeConnectionString(dbUrl),
+  ssl: useSsl ? { rejectUnauthorized: false } : false,
+  max: 10,
+  idleTimeoutMillis: 30000,
+  connectionTimeoutMillis: 15000,
 });
 
 pool.on('error', (err) => {

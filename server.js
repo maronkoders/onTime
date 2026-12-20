@@ -16,6 +16,9 @@ const providerConfig = require('./config/whatsappProvider');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// Required behind Render / Railway / reverse proxies so HTTPS secure session cookies work
+app.set('trust proxy', 1);
+
 // Session middleware for super admin
 app.use(session({
   secret: process.env.SESSION_SECRET || 'ontime-super-admin-secret-key',
@@ -61,18 +64,11 @@ app.get('/whatsapp/status', (req, res) => {
   });
 });
 
-// Manual QR code generation endpoint for debugging
+// Manual QR code generation endpoint for debugging / re-pairing
 app.get('/whatsapp/qr', async (req, res) => {
-  const whatsappWebService = require('./services/whatsappWeb');
-  
   try {
-    // Destroy existing client
-    await whatsappWebService.destroy();
-    
-    // Reinitialize with QR code
     const { routeMessage } = require('./controllers/webhook');
-    whatsappService.initialize(routeMessage);
-    
+    await whatsappService.resetSession(routeMessage);
     res.redirect('/qr');
   } catch (err) {
     res.status(500).json({
@@ -236,8 +232,8 @@ async function start() {
     startDailyNotifications();
     startExpiryReminderJob();
 
-    // 4. Initialize WhatsApp provider (needed for WhatsApp Web)
-    if (providerConfig.isWhatsAppWeb) {
+    // 4. Initialize WhatsApp provider (Baileys or legacy WhatsApp Web)
+    if (providerConfig.isBaileys || providerConfig.isWhatsAppWeb) {
       const { routeMessage } = require('./controllers/webhook');
       whatsappService.initialize(routeMessage);
     }

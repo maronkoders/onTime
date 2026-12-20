@@ -1,0 +1,27 @@
+# Render Blueprint for OnTime (Free Tier + Neon Free PostgreSQL)
+# Deploy: Render Dashboard -> New -> Blueprint -> connect maronkoders/onTime
+services:
+  - type: web
+    name: ontime-salon-booking
+    runtime: node
+    plan: free
+    region: frankfurt
+    branch: main
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TZ
+        value: Africa/Harare
+      - key: LOG_LEVEL
+        value: info
+      - key: WHATSAPP_PROVIDER
+        value: baileys
+      - key: BOT_PHONE_NUMBER
+        value: "+263786546723"
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false

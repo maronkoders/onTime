@@ -6,3 +6,7 @@ logs/
 # WhatsApp Web session data (authentication)
 .wwebjs_auth/
 .wwebjs_cache/
+
+# Local growth/outreach leads & screenshots (contains personal phone numbers)
+leads/
+temp/*.pdf
