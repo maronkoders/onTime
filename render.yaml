@@ -6,7 +6,7 @@ services:
     runtime: node
     plan: free
     region: frankfurt
-    branch: main
+    branch: feat/baileys
     buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /health
