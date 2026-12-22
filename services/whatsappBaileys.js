@@ -257,6 +257,13 @@ function getLatestQr() {
   return latestQr;
 }
 
+function getConnectedPhone() {
+  const rawId = sock?.user?.id || '';
+  if (!rawId) return null;
+  const digits = rawId.split('@')[0].split(':')[0].replace(/[^\d]/g, '');
+  return digits ? `+${digits}` : null;
+}
+
 async function destroy({ clearAuth = false } = {}) {
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
@@ -283,5 +290,6 @@ module.exports = {
   sendMessage,
   getStatus,
   getLatestQr,
+  getConnectedPhone,
   destroy,
 };

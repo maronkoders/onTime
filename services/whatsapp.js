@@ -71,6 +71,17 @@ function getLatestQr() {
 }
 
 /**
+ * Get the connected bot phone number (E.164), if available from the active provider
+ */
+function getConnectedPhone() {
+  if (provider.isBaileys) {
+    const svc = getProviderService();
+    return typeof svc.getConnectedPhone === 'function' ? svc.getConnectedPhone() : null;
+  }
+  return process.env.BOT_PHONE_NUMBER || process.env.TWILIO_WHATSAPP_NUMBER || null;
+}
+
+/**
  * Destroy session (and clear stored credentials) to force a fresh QR code
  */
 async function resetSession(onMessageReceived) {
@@ -89,6 +100,7 @@ module.exports = {
   initialize,
   getStatus,
   getLatestQr,
+  getConnectedPhone,
   resetSession,
   provider,
 };

@@ -41,6 +41,7 @@ async function routeMessage(phone, body) {
   // --- Handle "register" command ---
   if (lowerBody === 'register') {
     if (tenant) {
+      await sessionService.clearSession(phone);
       const { sendMessage } = require('../services/whatsapp');
       return sendMessage(phone, `You already have a registered salon: *${tenant.name}*.\nType *help* for available commands.`);
     }
@@ -68,6 +69,11 @@ async function routeMessage(phone, body) {
     ];
 
     if (regStates.includes(session.state)) {
+      // If tenant already exists (e.g., partial failure after tenant insert), recover cleanly into admin mode
+      if (tenant) {
+        await sessionService.clearSession(phone);
+        return adminController.handleAdminMessage(phone, body, null, tenant);
+      }
       return adminController.handleRegistrationState(phone, body, session);
     }
 

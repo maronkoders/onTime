@@ -78,10 +78,32 @@ function formatServiceTable(services, { showId = false } = {}) {
   return '```\n' + header + '\n' + divider + '\n' + lines.join('\n') + '\n```';
 }
 
+function resolveBotPhone(botPhone) {
+  if (botPhone && String(botPhone).trim()) return String(botPhone).trim();
+  if (process.env.BOT_PHONE_NUMBER && process.env.BOT_PHONE_NUMBER.trim()) {
+    return process.env.BOT_PHONE_NUMBER.trim();
+  }
+  if (process.env.TWILIO_WHATSAPP_NUMBER && process.env.TWILIO_WHATSAPP_NUMBER.trim()) {
+    return process.env.TWILIO_WHATSAPP_NUMBER.trim();
+  }
+  try {
+    const whatsappService = require('../services/whatsapp');
+    if (typeof whatsappService.getConnectedPhone === 'function') {
+      const connected = whatsappService.getConnectedPhone();
+      if (connected) return connected;
+    }
+  } catch (_) {}
+  return '';
+}
+
 function generateBookingLink(botPhone, bookingCode) {
-  // Remove + from phone number for wa.me link
-  const phone = botPhone.replace('+', '');
-  return `https://wa.me/${phone}?text=book%20${bookingCode}`;
+  const resolved = resolveBotPhone(botPhone);
+  // Keep digits only for wa.me link
+  const phone = resolved.replace(/[^\d]/g, '');
+  if (!phone) {
+    return `Booking Code: ${bookingCode}`;
+  }
+  return `https://wa.me/${phone}?text=book%20${encodeURIComponent(bookingCode)}`;
 }
 
 module.exports = {
