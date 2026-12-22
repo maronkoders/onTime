@@ -6,14 +6,16 @@ const { todayHarare, toHarareTime, formatTime, formatDateLong, HARARE_OFFSET_HOU
 const logger = require('../utils/logger');
 
 function startDailyNotifications() {
-  // Run daily at 12:00 Harare time (UTC+2) => 10:00 UTC
-  cron.schedule('0 10 * * *', async () => {
+  // Run daily at 12:00 Harare time (Africa/Harare, UTC+2)
+  cron.schedule('0 12 * * *', async () => {
     logger.info('Running daily appointment notifications...');
     await sendDailySchedules();
     await sendClientReminders();
+  }, {
+    timezone: 'Africa/Harare',
   });
 
-  logger.info('Daily notification cron job scheduled (12:00 Harare time)');
+  logger.info('Daily notification cron job scheduled (12:00 Africa/Harare)');
 }
 
 async function sendDailySchedules() {

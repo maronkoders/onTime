@@ -856,6 +856,10 @@ function getOverviewPage(stats, username) {
           <span class="quick-link-icon">⚙️</span>
           <span class="quick-link-text">Manage Settings</span>
         </a>
+        <a href="/qr" class="quick-link">
+          <span class="quick-link-icon">📱</span>
+          <span class="quick-link-text">WhatsApp QR Pairing</span>
+        </a>
       </div>
     </div>
   </div>
@@ -2655,7 +2659,7 @@ function getSettingsPage(subscriptionFees, trialPeriodDays, username, error = nu
             <div class="form-row">
               <div class="form-group">
                 <label for="price">Price ($)</label>
-                <input type="number" id="price" name="price" placeholder="50.00" required min="0" step="0.01">
+                <input type="number" id="price" name="price" placeholder="10.00" required min="0" step="0.01">
                 <div id="price-msg" class="validation-msg">Price must be 0 or more</div>
               </div>
               <div class="form-group">

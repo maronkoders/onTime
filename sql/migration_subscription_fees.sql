@@ -14,8 +14,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_subscription_fees_name ON subscription_fee
 
 -- Insert default subscription plans
 INSERT INTO subscription_fees (name, duration_days, price, description) VALUES
-    ('Monthly', 30, 50.00, 'Standard monthly subscription'),
-    ('Quarterly', 90, 135.00, '3 months subscription (10% discount)'),
-    ('Semi-Annual', 180, 240.00, '6 months subscription (20% discount)'),
-    ('Annual', 365, 420.00, '12 months subscription (30% discount)')
+    ('Monthly', 30, 10.00, 'Standard monthly subscription'),
+    ('Quarterly', 90, 25.00, '3 months subscription (17% off)'),
+    ('Semi-Annual', 180, 45.00, '6 months subscription (25% off)'),
+    ('Annual', 365, 85.00, '12 months subscription (29% off)')
 ON CONFLICT DO NOTHING;

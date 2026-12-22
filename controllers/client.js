@@ -1,5 +1,6 @@
 const tenantModel = require('../models/tenant');
 const serviceModel = require('../models/service');
+const subscriptionFeeModel = require('../models/subscriptionFee');
 const appointmentModel = require('../models/appointment');
 const clientModel = require('../models/client');
 const sessionService = require('../services/session');
@@ -88,10 +89,9 @@ async function startBooking(phone, bookingCode) {
       message += `\n\n💡 *The salon's subscription has expired.*\n`;
       message += `Renewal is needed to restore booking services.`;
     }
+    const plansText = await subscriptionFeeModel.formatPlansForWhatsApp();
     message += `\n\n📦 *Affordable Plans:*\n`;
-    message += `• 1 Month: $5\n`;
-    message += `• 3 Months: $12 (20% off)\n`;
-    message += `• 6 Months: $22 (27% off)\n\n`;
+    message += `${plansText}\n\n`;
     message += `💳 *Payment Methods:*\n`;
     message += `• Innbucks / Ecocash: *0775635191*\n`;
     message += `  (Brian H Thomas)\n\n`;

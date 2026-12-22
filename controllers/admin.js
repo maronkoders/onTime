@@ -1,5 +1,6 @@
 const tenantModel = require('../models/tenant');
 const subscriptionModel = require('../models/subscription');
+const subscriptionFeeModel = require('../models/subscriptionFee');
 const systemSettingsModel = require('../models/systemSettings');
 const serviceModel = require('../models/service');
 const appointmentModel = require('../models/appointment');
@@ -71,6 +72,8 @@ async function handleAdminMessage(phone, body, session, tenant) {
       return handlePaymentConfirmation(phone, tenant, body);
     }
 
+    const plansText = await subscriptionFeeModel.formatPlansForWhatsApp();
+
     // Block all other commands and show payment message
     let message = `⛔ *Access Denied*\n\n`;
 
@@ -83,16 +86,14 @@ async function handleAdminMessage(phone, body, session, tenant) {
         `💡 *Don't lose your clients!*\n` +
         `Your booking link is no longer accepting appointments. Reactivate now to keep your salon running 24/7.\n\n` +
         `📦 *Affordable Plans:*\n` +
-        `• 1 Month: $5\n` +
-        `• 3 Months: $12 (20% off)\n` +
-        `• 6 Months: $22 (27% off)\n\n` +
+        `${plansText}\n\n` +
         `💳 *Payment Methods:*\n` +
         `• Innbucks / Ecocash: *0775635191*\n` +
         `  (Brian H Thomas)\n\n` +
         `✅ *To reactivate:*\n` +
         `1. Make payment using above details\n` +
         `2. Send Proof of Payment to: *https://wa.me/+263775635191*\n` +
-        `   Example: *ABC salon PAID 5 innbucks*\n\n` +
+        `   Example: *ABC salon PAID 10 innbucks*\n\n` +
         `Your account will be activated within 30 minutes! 🚀`;
     } else if (subscriptionStatus.subscriptionEnded) {
       const subEndDate = new Date(tenant.subscription_ends_at).toLocaleDateString();
@@ -100,17 +101,15 @@ async function handleAdminMessage(phone, body, session, tenant) {
         `💡 *Your clients are waiting!*\n` +
         `Reactivate now to restore your booking system.\n\n` +
         `📦 *Renewal Options:*\n` +
-        `• 1 Month: $5\n` +
-        `• 3 Months: $12 (20% off)\n` +
-        `• 6 Months: $22 (27% off)\n\n` +
+        `${plansText}\n\n` +
         `💳 *Payment Methods:*\n` +
         `• Innbucks / Ecocash: *0775635191*\n` +
         `  (Brian H Thomas)\n\n` +
         `✅ *To renew:*\n` +
         `1. Make payment using above details\n` +
         `2. Send Proof of Payment to: *https://wa.me/+263775635191*\n` +
-        `   Example: *ABC salon PAID 5 innbucks*\n\n` +
-        `Your subscription will be renewed within an 30 minutes! 🚀`;
+        `   Example: *ABC salon PAID 10 innbucks*\n\n` +
+        `Your subscription will be renewed within 30 minutes! 🚀`;
     } else {
       message += subscriptionStatus.reason || 'Access denied.';
     }

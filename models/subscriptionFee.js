@@ -51,6 +51,28 @@ async function getDefaultFee() {
   return result.rows[0] || null;
 }
 
+const FALLBACK_PLANS_TEXT =
+  `• 1 Month: $10\n` +
+  `• 3 Months: $25 (17% off)\n` +
+  `• 6 Months: $45 (25% off)`;
+
+async function formatPlansForWhatsApp() {
+  try {
+    const fees = await getAll();
+    if (!fees || fees.length === 0) return FALLBACK_PLANS_TEXT;
+    return fees
+      .map((f) => {
+        const price = Number(f.price);
+        const priceStr = Number.isInteger(price) ? `$${price}` : `$${price.toFixed(2)}`;
+        const desc = f.description ? ` (${f.description})` : '';
+        return `• ${f.name}: ${priceStr}${desc}`;
+      })
+      .join('\n');
+  } catch (_) {
+    return FALLBACK_PLANS_TEXT;
+  }
+}
+
 module.exports = {
   getAll,
   findById,
@@ -58,4 +80,5 @@ module.exports = {
   update,
   remove,
   getDefaultFee,
+  formatPlansForWhatsApp,
 };

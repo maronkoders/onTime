@@ -2,14 +2,16 @@ require('dotenv').config();
 
 const express = require('express');
 const session = require('express-session');
+const pgSession = require('connect-pg-simple')(session);
 const morgan = require('morgan');
 const logger = require('./utils/logger');
-const { initDatabase } = require('./config/db');
+const { pool } = require('./config/db');
 const { startDailyNotifications } = require('./services/notifications');
 const { startExpiryReminderJob } = require('./services/subscriptionReminder');
 const webhookController = require('./controllers/webhook');
 const simulatorRoutes = require('./routes/simulator');
 const superAdminRoutes = require('./routes/superAdmin');
+const { requireSuperAdmin } = require('./middleware/superAdminAuth');
 const whatsappService = require('./services/whatsapp');
 const providerConfig = require('./config/whatsappProvider');
 
@@ -19,13 +21,22 @@ const PORT = process.env.PORT || 3000;
 // Required behind Render / Railway / reverse proxies so HTTPS secure session cookies work
 app.set('trust proxy', 1);
 
-// Session middleware for super admin
+// Session middleware for super admin (persisted in PostgreSQL)
 app.use(session({
+  store: new pgSession({
+    pool,
+    tableName: 'admin_sessions',
+    createTableIfMissing: true,
+    pruneSessionInterval: 60 * 60, // Clean up expired sessions hourly
+    errorLog: (err) => logger.error(`Admin session store error: ${err.message}`),
+  }),
   secret: process.env.SESSION_SECRET || 'ontime-super-admin-secret-key',
   resave: false,
   saveUninitialized: false,
   cookie: {
     secure: process.env.NODE_ENV === 'production',
+    httpOnly: true,
+    sameSite: 'lax',
     maxAge: 24 * 60 * 60 * 1000 // 24 hours
   }
 }));
@@ -55,8 +66,8 @@ app.get('/', (req, res) => {
   res.redirect('/admin/login');
 });
 
-// WhatsApp provider status
-app.get('/whatsapp/status', (req, res) => {
+// WhatsApp provider status (Super Admin only)
+app.get('/whatsapp/status', requireSuperAdmin, (req, res) => {
   const status = whatsappService.getStatus();
   res.json({
     ...status,
@@ -64,8 +75,8 @@ app.get('/whatsapp/status', (req, res) => {
   });
 });
 
-// Manual QR code generation endpoint for debugging / re-pairing
-app.get('/whatsapp/qr', async (req, res) => {
+// Manual QR code generation endpoint for debugging / re-pairing (Super Admin only)
+app.get('/whatsapp/qr', requireSuperAdmin, async (req, res) => {
   try {
     const { routeMessage } = require('./controllers/webhook');
     await whatsappService.resetSession(routeMessage);
@@ -78,8 +89,8 @@ app.get('/whatsapp/qr', async (req, res) => {
   }
 });
 
-// The user-facing QR code display endpoint
-app.get('/qr', async (req, res) => {
+// The user-facing QR code display endpoint (Super Admin only)
+app.get('/qr', requireSuperAdmin, async (req, res) => {
   const qrString = whatsappService.getLatestQr();
   const status = whatsappService.getStatus();
   
@@ -193,8 +204,10 @@ app.get('/qr', async (req, res) => {
 // Twilio WhatsApp webhook
 app.post('/webhook', webhookController.handleIncoming);
 
-// WhatsApp Web Simulator (dev only)
-app.use('/simulator', simulatorRoutes);
+// WhatsApp Web Simulator (non-production only)
+if (process.env.NODE_ENV !== 'production') {
+  app.use('/simulator', simulatorRoutes);
+}
 
 // Super Admin Dashboard
 app.use('/admin', superAdminRoutes);
@@ -212,7 +225,9 @@ async function start() {
     logger.info(`OnTime server running on port ${PORT}`);
     logger.info(`Webhook URL: http://localhost:${PORT}/webhook`);
     logger.info(`Health check: http://localhost:${PORT}/health`);
-    logger.info(`WhatsApp Simulator: http://localhost:${PORT}/simulator`);
+    if (process.env.NODE_ENV !== 'production') {
+      logger.info(`WhatsApp Simulator: http://localhost:${PORT}/simulator`);
+    }
     logger.info(`Super Admin Dashboard: http://localhost:${PORT}/admin/login`);
     logger.info(`WhatsApp Provider: ${providerConfig.provider}`);
   });

@@ -54,9 +54,9 @@ CREATE TABLE IF NOT EXISTS system_settings (
 -- Insert default settings
 INSERT INTO system_settings (key, value) VALUES
     ('trial_period_days', '14'),
-    ('monthly_price_usd', '5'),
- ('quarterly_price_usd', '12'),
-    ('biannual_price_usd', '22'),
+    ('monthly_price_usd', '10'),
+    ('quarterly_price_usd', '25'),
+    ('biannual_price_usd', '45'),
     ('ecocash_number', '0775635191'),
     ('innbucks_number', '0775635191'),
     ('payment_recipient', 'Brian H Thomas'),

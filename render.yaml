@@ -1,5 +1,7 @@
-# Render Blueprint for OnTime (Free Tier + Neon Free PostgreSQL)
+# Render Blueprint for OnTime (Render Web Service + Neon PostgreSQL)
 # Deploy: Render Dashboard -> New -> Blueprint -> connect maronkoders/onTime
+# NOTE: Change `plan: free` to `plan: starter` ($7/mo) once onboarding paying salons
+# so Baileys stays 24/7 connected and daily cron jobs fire reliably without spin-downs.
 services:
   - type: web
     name: ontime-salon-booking
@@ -24,4 +26,8 @@ services:
       - key: SESSION_SECRET
         generateValue: true
       - key: DATABASE_URL
+        sync: false
+      - key: SUPER_ADMIN_USERNAME
+        value: hyfos
+      - key: SUPER_ADMIN_PASSWORD
         sync: false

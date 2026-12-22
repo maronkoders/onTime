@@ -64,6 +64,11 @@ const migrations = [
     file: 'migration_whatsapp_auth.sql',
     description: 'Creates whatsapp_auth_state table for persistent Baileys sessions in PostgreSQL',
     seedFunction: ensureSystemSettingsDescription
+  },
+  {
+    name: 'Persistent PostgreSQL Sessions',
+    file: 'migration_sessions.sql',
+    description: 'Creates user_sessions and admin_sessions tables in PostgreSQL'
   }
 ];
 
@@ -150,28 +155,32 @@ async function ensureSystemSettingsDescription() {
 
 async function seedSuperAdmins() {
   console.log('  🌱 Seeding initial super admin...');
-  
-  const username = 'hyfos';
-  const password = 'hyfos2305';
-  
-  // Check if admin already exists
+
+  const username = process.env.SUPER_ADMIN_USERNAME || 'hyfos';
+  const password = process.env.SUPER_ADMIN_PASSWORD || 'hyfos2305';
+
+  if (process.env.NODE_ENV === 'production' && !process.env.SUPER_ADMIN_PASSWORD) {
+    console.warn('     ⚠️  WARNING: SUPER_ADMIN_PASSWORD is not set in production! Change the default password immediately via /admin/settings.');
+  }
+
+  // Check if any super admin already exists with this username
   const existingAdmin = await db.query(
     'SELECT id FROM super_admins WHERE username = $1',
     [username]
   );
-  
+
   if (existingAdmin.rows.length > 0) {
     console.log(`     ⏭️  Super admin "${username}" already exists, skipping`);
     return;
   }
-  
+
   const passwordHash = await bcrypt.hash(password, 10);
-  
+
   await db.query(
     'INSERT INTO super_admins (username, password_hash) VALUES ($1, $2)',
     [username, passwordHash]
   );
-  
+
   console.log(`     ✅ Created super admin: ${username}`);
 }
 

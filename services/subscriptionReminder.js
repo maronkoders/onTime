@@ -1,5 +1,6 @@
 const cron = require('node-cron');
 const subscriptionModel = require('../models/subscription');
+const subscriptionFeeModel = require('../models/subscriptionFee');
 const tenantModel = require('../models/tenant');
 const { sendMessage } = require('../services/whatsapp');
 const logger = require('../utils/logger');
@@ -20,7 +21,8 @@ function startExpiryReminderJob() {
           const daysRemaining = Math.ceil((new Date(sub.expiry_date) - new Date()) / (1000 * 60 * 60 * 24));
           
           // Send reminder message to salon owner
-          const reminderMessage = buildReminderMessage(sub, daysRemaining);
+          const plansText = await subscriptionFeeModel.formatPlansForWhatsApp();
+          const reminderMessage = buildReminderMessage(sub, daysRemaining, plansText);
           
           await sendMessage(sub.owner_phone, reminderMessage);
           
@@ -42,7 +44,7 @@ function startExpiryReminderJob() {
   logger.info('Expiry reminder cron job started - runs daily at 9:00 AM Harare time');
 }
 
-function buildReminderMessage(sub, daysRemaining) {
+function buildReminderMessage(sub, daysRemaining, plansText) {
   const expiryDate = new Date(sub.expiry_date).toLocaleDateString('en-US', {
     weekday: 'long',
     year: 'numeric',
@@ -59,16 +61,14 @@ function buildReminderMessage(sub, daysRemaining) {
     `💡 *Don't lose your clients!*\n` +
     `Your booking link will stop accepting appointments after this date.\n\n` +
     `📦 *Renewal Options:*\n` +
-    `• 1 Month: $5\n` +
-    `• 3 Months: $12 (20% off)\n` +
-    `• 6 Months: $22 (27% off)\n\n` +
+    `${plansText}\n\n` +
     `💳 *Payment Methods:*\n` +
     `• Innbucks / Ecocash: *0775635191*\n` +
     `  (Brian H Thomas)\n\n` +
     `✅ *To renew:*\n` +
     `1. Make payment using above details\n` +
     `2. Reply with: *PAID <amount> <method>*\n` +
-    `   Example: *PAID 12 ecocash*\n\n` +
+    `   Example: *PAID 10 ecocash*\n\n` +
     `Thank you for using OnTime! 🎉`;
 }
 
