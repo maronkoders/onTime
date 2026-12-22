@@ -17,9 +17,16 @@ let sock = null;
 let isReady = false;
 let isInitializing = false;
 let latestQr = null;
+let connectedPhone = null;
 let messageHandler = null;
 let reconnectTimer = null;
 let reconnectAttempts = 0;
+
+function extractPhoneFromJid(rawId) {
+  if (!rawId) return null;
+  const digits = String(rawId).split('@')[0].split(':')[0].replace(/[^\d]/g, '');
+  return digits ? `+${digits}` : null;
+}
 
 // Map normalized phone (+263...) -> original JID (@s.whatsapp.net or @lid) for accurate replies
 const pendingReplies = new Map();
@@ -64,6 +71,9 @@ async function connectSocket() {
     }
 
     const { state, saveCreds } = await usePostgresAuthState(baileys);
+    if (state?.creds?.me?.id) {
+      connectedPhone = extractPhoneFromJid(state.creds.me.id);
+    }
 
     const socketOptions = {
       auth: state,
@@ -82,6 +92,9 @@ async function connectSocket() {
 
     newSock.ev.on('creds.update', async () => {
       try {
+        if (state?.creds?.me?.id) {
+          connectedPhone = extractPhoneFromJid(state.creds.me.id);
+        }
         await saveCreds();
       } catch (err) {
         logger.error(`Failed saving Baileys creds: ${err.message}`);
@@ -106,7 +119,8 @@ async function connectSocket() {
         isReady = true;
         latestQr = null;
         reconnectAttempts = 0;
-        logger.info('Baileys WhatsApp client is connected and ready');
+        connectedPhone = extractPhoneFromJid(newSock.user?.id || state?.creds?.me?.id) || connectedPhone;
+        logger.info(`Baileys WhatsApp client is connected and ready${connectedPhone ? ` (phone: ${connectedPhone})` : ''}`);
       }
 
       if (connection === 'close') {
@@ -258,10 +272,7 @@ function getLatestQr() {
 }
 
 function getConnectedPhone() {
-  const rawId = sock?.user?.id || '';
-  if (!rawId) return null;
-  const digits = rawId.split('@')[0].split(':')[0].replace(/[^\d]/g, '');
-  return digits ? `+${digits}` : null;
+  return extractPhoneFromJid(sock?.user?.id) || connectedPhone || null;
 }
 
 async function destroy({ clearAuth = false } = {}) {

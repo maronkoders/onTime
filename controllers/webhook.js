@@ -43,7 +43,14 @@ async function routeMessage(phone, body) {
     if (tenant) {
       await sessionService.clearSession(phone);
       const { sendMessage } = require('../services/whatsapp');
-      return sendMessage(phone, `You already have a registered salon: *${tenant.name}*.\nType *help* for available commands.`);
+      const { generateBookingLink } = require('../utils/helpers');
+      const link = generateBookingLink(process.env.BOT_PHONE_NUMBER, tenant.booking_code);
+      return sendMessage(
+        phone,
+        `You already have a registered salon: *${tenant.name}*.\n\n` +
+        `🔗 Your booking link:\n${link}\n\n` +
+        `Type *7* for a ready-to-forward client invite or *HELP* for all commands.`
+      );
     }
     return adminController.startRegistration(phone);
   }

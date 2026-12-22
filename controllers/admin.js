@@ -37,6 +37,21 @@ const COMMAND_MAP = {
   11: 'edit service',
 };
 
+function buildShareableBookingCard(tenant, bookingLink) {
+  const locationLine = tenant.location ? `📍 ${tenant.location}\n\n` : '\n';
+  return (
+    `💇 *Book your appointment at ${tenant.name}!*\n` +
+    locationLine +
+    `Tap the link below to pick your service, date & time in seconds:\n` +
+    `${bookingLink}`
+  );
+}
+
+async function sendShareableBookingCard(phone, tenant, bookingLink) {
+  const link = bookingLink || generateBookingLink(process.env.BOT_PHONE_NUMBER, tenant.booking_code);
+  return sendMessage(phone, buildShareableBookingCard(tenant, link));
+}
+
 async function handleAdminMessage(phone, body, session, tenant) {
   // SECURITY: Verify the phone number matches the tenant owner
   if (!tenant || tenant.owner_phone !== phone) {
@@ -161,7 +176,11 @@ async function handleAdminMessage(phone, body, session, tenant) {
 
   if (lowerBody === 'link' || lowerBody === '7') {
     const link = generateBookingLink(process.env.BOT_PHONE_NUMBER, tenant.booking_code);
-    return sendMessage(phone, `📎 Your booking link:\n${link}\n\nShare this with your clients so they can book appointments!`);
+    await sendMessage(
+      phone,
+      `📎 *Your Ready-to-Share Booking Link*\n\nForward the next message straight to your clients, WhatsApp Status, or social media bio so they can book in 1 tap:`
+    );
+    return sendShareableBookingCard(phone, tenant, link);
   }
 
   if (lowerBody.startsWith('cancel ') || lowerBody === '8') {
@@ -228,12 +247,13 @@ async function startRegistration(phone) {
   // Check if user already has a registered salon
   const existingTenant = await tenantModel.findByPhone(phone);
   if (existingTenant) {
+    const bookingLink = generateBookingLink(process.env.BOT_PHONE_NUMBER, existingTenant.booking_code);
     return sendMessage(
       phone,
       `✅ You already have a registered salon: *${existingTenant.name}*\n\n` +
       `📍 Location: ${existingTenant.location || 'Not set'}\n` +
-      `🔗 Booking Code: *${existingTenant.booking_code}*\n\n` +
-      `Type *HELP* to see your salon menu and manage your business.`
+      `🔗 Booking Link:\n${bookingLink}\n\n` +
+      `Type *7* for a ready-to-forward client invite or *HELP* to see your salon menu.`
     );
   }
 
@@ -377,14 +397,16 @@ async function handleFirstServicePrice(phone, body, session) {
     if (existingTenant) {
       // Clear the stale registration session
       await sessionService.clearSession(phone);
-      return sendMessage(
+      const existingLink = generateBookingLink(process.env.BOT_PHONE_NUMBER, existingTenant.booking_code);
+      await sendMessage(
         phone,
         `✅ *Registration Complete!*\n\n` +
         `Your salon *${existingTenant.name}* is already registered and ready to use!\n\n` +
         `📍 Location: ${existingTenant.location || 'Not set'}\n` +
-        `🔗 Booking Code: *${existingTenant.booking_code}*\n\n` +
-        `Type *HELP* to see your salon menu and manage your business.`
+        `🔗 Booking Link:\n${existingLink}\n\n` +
+        `Type *HELP* to see your salon menu or forward the next message to your clients!`
       );
+      return sendShareableBookingCard(phone, existingTenant, existingLink);
     }
     // Create the tenant
     const tenant = await tenantModel.create({
@@ -424,7 +446,7 @@ async function handleFirstServicePrice(phone, body, session) {
       context: {},
     });
 
-    return sendMessage(
+    await sendMessage(
       phone,
       `✅ *Registration Complete!*\n\n` +
       `👔 You are now the verified owner of *${tenant.name}*!\n\n` +
@@ -432,17 +454,13 @@ async function handleFirstServicePrice(phone, body, session) {
       `You have *${trialPeriodDays} days* to try all features for FREE!\n` +
       `Your trial expires on: *${trialExpiryDate.toLocaleDateString()}*\n\n` +
       `📍 Location: ${tenant.location}\n` +
-      `🔗 Booking Code: *${bookingCode}*\n` +
-      `📎 Booking Link:\n${bookingLink}\n\n` +
       `First service added: *${ctx.temp_service_name}* (${ctx.temp_service_duration} min, ${formatCurrency(price)})\n\n` +
-      `*As the salon owner, use the menu to access:*\n` +
-      `• Appointments viewing\n` +
-      `• Add/remove services\n` +
-      `• Manage working hours\n` +
-      `• And more features\n\n` +
-      `📖 Type *HELP* or *9* anytime to see the full menu.\n\n` +
+      `📲 *Easy Sharing:* Forward the next message directly to your clients, WhatsApp Status, or Instagram/TikTok bio — they just tap the link to book!\n\n` +
+      `📖 Type *HELP* or *9* anytime to manage your salon.\n\n` +
       `Would you like to add another service? Type the service name or type *DONE* to finish setup.`
     );
+
+    return sendShareableBookingCard(phone, tenant, bookingLink);
   } catch (err) {
     logger.error(`Registration error: ${err.message}`);
 
@@ -472,10 +490,17 @@ async function handleMoreServices(phone, body, session) {
       tenant_id: session.tenant_id,
       context: {},
     });
-    return sendMessage(
+    const tenant = session.tenant_id ? await tenantModel.findById(session.tenant_id) : await tenantModel.findByPhone(phone);
+    await sendMessage(
       phone,
-      `🎉 Setup complete! Your salon is ready to accept bookings.\n\n Share your booking link with your clients! by clicking on the share icon.\n\nType *help* to see all available commands.`
+      `🎉 *Setup complete!* Your salon is ready to accept bookings.\n\n` +
+      `📲 Forward the message below straight to your clients, WhatsApp Status, or social bio so they can book in 1 tap.\n\n` +
+      `Type *HELP* or *9* anytime to see all commands.`
     );
+    if (tenant) {
+      return sendShareableBookingCard(phone, tenant);
+    }
+    return null;
   }
 
   // Treat as a new service name
