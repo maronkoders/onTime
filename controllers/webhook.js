@@ -73,7 +73,6 @@ async function routeMessage(phone, body) {
       'awaiting_first_service_name',
       'awaiting_first_service_duration',
       'awaiting_first_service_price',
-      'awaiting_reg_bulk_confirm',
     ];
 
     if (regStates.includes(session.state)) {
