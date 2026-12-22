@@ -11,6 +11,7 @@ const { startExpiryReminderJob } = require('./services/subscriptionReminder');
 const webhookController = require('./controllers/webhook');
 const simulatorRoutes = require('./routes/simulator');
 const superAdminRoutes = require('./routes/superAdmin');
+const serviceSetupRoutes = require('./routes/serviceSetup');
 const { requireSuperAdmin } = require('./middleware/superAdminAuth');
 const whatsappService = require('./services/whatsapp');
 const providerConfig = require('./config/whatsappProvider');
@@ -208,6 +209,9 @@ app.post('/webhook', webhookController.handleIncoming);
 if (process.env.NODE_ENV !== 'production') {
   app.use('/simulator', simulatorRoutes);
 }
+
+// 1-Tap Mobile Web Service Editor (signed expiring links for salon owners)
+app.use('/setup', serviceSetupRoutes);
 
 // Super Admin Dashboard
 app.use('/admin', superAdminRoutes);

@@ -6,6 +6,12 @@ const serviceModel = require('../models/service');
 const appointmentModel = require('../models/appointment');
 const sessionService = require('../services/session');
 const { sendMessage } = require('../services/whatsapp');
+const {
+  getTemplateByKeyword,
+  parseBulkServices,
+  applyDurationOverrides,
+  generateServiceSetupLink,
+} = require('../services/serviceImporter');
 const { generateBookingCode, formatCurrency, formatServiceTable, generateBookingLink } = require('../utils/helpers');
 const { formatDateTime, toHarareTime, formatTime, todayHarare, HARARE_OFFSET_HOURS, formatDateLong } = require('../utils/time');
 const logger = require('../utils/logger');
@@ -35,6 +41,7 @@ const COMMAND_MAP = {
   9: 'help',
   10: 'pdf',
   11: 'edit service',
+  12: 'import',
 };
 
 function buildShareableBookingCard(tenant, bookingLink) {
@@ -213,6 +220,10 @@ async function handleAdminMessage(phone, body, session, tenant) {
     return startEditService(phone, tenant, arg);
   }
 
+  if (lowerBody === 'import' || lowerBody === 'bulk' || lowerBody === 'bulk add' || lowerBody === '12') {
+    return startBulkImport(phone, tenant);
+  }
+
   // Unknown command - show help menu
   return showHelp(phone, tenant);
 }
@@ -227,6 +238,10 @@ async function handleAdminState(phone, body, session, tenant) {
       return handleAddServiceDuration(phone, body, session, tenant);
     case 'add_service_price':
       return handleAddServicePrice(phone, body, session, tenant);
+    case 'bulk_import_input':
+      return handleBulkImportInput(phone, body, session, tenant);
+    case 'bulk_import_confirm':
+      return handleBulkImportConfirm(phone, body, session, tenant);
     case 'edit_service_select_field':
     case 'edit_service_name':
     case 'edit_service_duration':
@@ -290,6 +305,8 @@ async function handleRegistrationState(phone, body, session) {
       return handleFirstServiceDuration(phone, body, session);
     case 'awaiting_first_service_price':
       return handleFirstServicePrice(phone, body, session);
+    case 'awaiting_reg_bulk_confirm':
+      return handleRegBulkConfirm(phone, body, session);
     case 'awaiting_more_services':
       return handleMoreServices(phone, body, session);
     default:
@@ -354,20 +371,205 @@ async function handleWorkingHours(phone, body, session) {
   });
   return sendMessage(
     phone,
-    `⏰ Working hours set!\n\nNow let's add your first *service*. What is the service name? (e.g., "Haircut")\n_Type *BACK* to change your working hours_`
+    `⏰ Working hours set!\n\n` +
+    `Now add your *services* — pick the fastest way:\n\n` +
+    `📋 *Paste your whole price list in ONE message* (one per line):\n` +
+    `Knotless Braids - $25 180m\n` +
+    `Wash & Blowdry - $10 45m\n` +
+    `Gel Polish - $8\n\n` +
+    `⚡ *Or load a ready-made starter menu:* reply *HAIR*, *NAILS*, or *BARBER*\n\n` +
+    `✍️ *Or type one service name* (e.g. "Haircut") to add step-by-step.\n` +
+    `_Type *BACK* to change your working hours_`
   );
 }
 
 async function handleFirstServiceName(phone, body, session) {
-  const name = body.trim();
-  if (name.length < 2) {
-    return sendMessage(phone, 'Please provide a valid service name.\n_Type *BACK* to change your working hours_');
+  const trimmed = body.trim();
+  if (trimmed.length < 2) {
+    return sendMessage(phone, 'Please provide a valid service name, starter menu (*HAIR*, *NAILS*, *BARBER*), or pasted price list.\n_Type *BACK* to change your working hours_');
   }
+
+  // 1. Check starter template keyword (HAIR / NAILS / BARBER)
+  const template = getTemplateByKeyword(trimmed);
+  if (template) {
+    return showRegistrationBulkPreview(phone, session, template.services, `${template.label} starter menu`);
+  }
+
+  // 2. Check multi-line bulk paste or single-line with explicit price ("Haircut - $10 30m")
+  const { services: parsed, skippedLines } = parseBulkServices(trimmed);
+  const isBulkOrPriced =
+    parsed.length >= 2 ||
+    (parsed.length === 1 && /\$|usd|[\-–—,|]/i.test(trimmed));
+
+  if (isBulkOrPriced) {
+    const label = skippedLines.length
+      ? `parsed list (${skippedLines.length} line(s) skipped)`
+      : 'your price list';
+    return showRegistrationBulkPreview(phone, session, parsed, label);
+  }
+
+  // 3. Fallback: classic step-by-step single service flow
   await sessionService.updateSession(phone, {
     state: 'awaiting_first_service_duration',
-    context: { ...session.context, temp_service_name: name, prev_state: 'awaiting_first_service_name' },
+    context: { ...session.context, temp_service_name: trimmed, prev_state: 'awaiting_first_service_name' },
   });
-  return sendMessage(phone, `How long does *${name}* take? (in minutes, e.g., "30")\n_Type *BACK* to change the service name_`);
+  return sendMessage(phone, `How long does *${trimmed}* take? (in minutes, e.g., "30")\n_Type *BACK* to change the service name_`);
+}
+
+async function showRegistrationBulkPreview(phone, session, draftServices, sourceLabel) {
+  await sessionService.updateSession(phone, {
+    state: 'awaiting_reg_bulk_confirm',
+    context: {
+      ...session.context,
+      draft_services: draftServices,
+      prev_state: 'awaiting_first_service_name',
+    },
+  });
+
+  const table = formatServiceTable(draftServices);
+  return sendMessage(
+    phone,
+    `📋 *Preview from ${sourceLabel}* (${draftServices.length} service${draftServices.length === 1 ? '' : 's'}):\n\n` +
+    `${table}\n\n` +
+    `*Options:*\n` +
+    `1️⃣ Type *1* (or *CONFIRM*) — Save all & finish registration\n` +
+    `⏱️ *Adjust durations:* e.g. type *1 180, 3 45* (item # and minutes)\n` +
+    `🔙 Type *BACK* — Re-enter services`
+  );
+}
+
+async function handleRegBulkConfirm(phone, body, session) {
+  const input = body.trim();
+  const lower = input.toLowerCase();
+  const draftServices = session.context.draft_services || [];
+
+  if (draftServices.length === 0) {
+    await sessionService.updateSession(phone, { state: 'awaiting_first_service_name' });
+    return sendMessage(phone, 'No services in preview. Paste your price list or type *HAIR*, *NAILS*, or *BARBER*.');
+  }
+
+  // Allow quick inline duration edits like "1 180, 3 45"
+  const override = applyDurationOverrides(input, draftServices);
+  if (override) {
+    return showRegistrationBulkPreview(
+      phone,
+      session,
+      override.services,
+      `updated durations (${override.updatedCount} changed)`
+    );
+  }
+
+  if (lower === '1' || lower === 'confirm' || lower === 'yes') {
+    return completeSalonRegistration(phone, session, draftServices, { finishImmediately: true });
+  }
+
+  if (lower === '2' || lower === 'cancel') {
+    await sessionService.updateSession(phone, {
+      state: 'awaiting_first_service_name',
+      context: { ...session.context, draft_services: [] },
+    });
+    return sendMessage(phone, 'Cancelled preview. Paste your price list, type *HAIR* / *NAILS* / *BARBER*, or type one service name.');
+  }
+
+  return sendMessage(phone, 'Reply *1* to save all services, tweak durations like *1 180, 3 45*, or type *BACK* to re-enter.');
+}
+
+async function completeSalonRegistration(phone, session, servicesToCreate, { finishImmediately = false } = {}) {
+  const ctx = session.context;
+  const bookingCode = generateBookingCode();
+
+  try {
+    const existingTenant = await tenantModel.findByPhone(phone);
+    if (existingTenant) {
+      await sessionService.clearSession(phone);
+      const existingLink = generateBookingLink(process.env.BOT_PHONE_NUMBER, existingTenant.booking_code);
+      await sendMessage(
+        phone,
+        `✅ *Registration Complete!*\n\n` +
+        `Your salon *${existingTenant.name}* is already registered and ready to use!\n\n` +
+        `📍 Location: ${existingTenant.location || 'Not set'}\n` +
+        `🔗 Booking Link:\n${existingLink}\n\n` +
+        `Type *HELP* to see your salon menu or forward the next message to your clients!`
+      );
+      return sendShareableBookingCard(phone, existingTenant, existingLink);
+    }
+
+    const tenant = await tenantModel.create({
+      name: ctx.salon_name,
+      location: ctx.location,
+      ownerPhone: phone,
+      bookingCode,
+      workingHours: ctx.working_hours,
+    });
+
+    for (const s of servicesToCreate) {
+      await serviceModel.create({
+        tenantId: tenant.id,
+        name: s.name,
+        durationMinutes: s.duration_minutes,
+        price: s.price,
+      });
+    }
+
+    const trialPeriodDays = await systemSettingsModel.getTrialPeriodDays();
+    const trialExpiryDate = new Date();
+    trialExpiryDate.setDate(trialExpiryDate.getDate() + trialPeriodDays);
+
+    await subscriptionModel.create({
+      tenantId: tenant.id,
+      startDate: new Date(),
+      expiryDate: trialExpiryDate,
+      subscriptionStatus: 'trial',
+    });
+
+    const bookingLink = generateBookingLink(process.env.BOT_PHONE_NUMBER, bookingCode);
+    const setupLink = generateServiceSetupLink(tenant.id);
+
+    await sessionService.setSession(phone, {
+      role: 'admin',
+      state: finishImmediately ? null : 'awaiting_more_services',
+      tenant_id: tenant.id,
+      context: {},
+    });
+
+    const serviceSummary = servicesToCreate.length === 1
+      ? `First service added: *${servicesToCreate[0].name}* (${servicesToCreate[0].duration_minutes} min, ${formatCurrency(servicesToCreate[0].price)})`
+      : `Services added: *${servicesToCreate.length} services* ready for booking!`;
+
+    const nextStepLine = finishImmediately
+      ? `📖 Type *HELP* or *9* anytime to manage your salon.`
+      : `Would you like to add more services? Paste a price list, type another service name, or type *DONE* to finish setup.`;
+
+    await sendMessage(
+      phone,
+      `✅ *Registration Complete!*\n\n` +
+      `👔 You are now the verified owner of *${tenant.name}*!\n\n` +
+      `🎁 *FREE TRIAL PERIOD* 🎁\n` +
+      `You have *${trialPeriodDays} days* to try all features for FREE!\n` +
+      `Your trial expires on: *${trialExpiryDate.toLocaleDateString()}*\n\n` +
+      `📍 Location: ${tenant.location}\n` +
+      `${serviceSummary}\n\n` +
+      `⚡ *Quick Web Service Editor (add/edit prices fast):*\n${setupLink}\n\n` +
+      `📲 *Easy Sharing:* Forward the next message directly to your clients, WhatsApp Status, or Instagram/TikTok bio — they just tap the link to book!\n\n` +
+      `${nextStepLine}`
+    );
+
+    return sendShareableBookingCard(phone, tenant, bookingLink);
+  } catch (err) {
+    logger.error(`Registration error: ${err.message}`);
+
+    if (err.message.includes('duplicate key') || err.message.includes('tenants_owner_phone_key')) {
+      await sessionService.clearSession(phone);
+      return sendMessage(
+        phone,
+        `⚠️ *Registration Issue Detected*\n\n` +
+        `It looks like you may already have a salon registered with this number.\n\n` +
+        `Type *HELP* to access your salon menu, or contact support if you need assistance.`
+      );
+    }
+
+    return sendMessage(phone, 'Sorry, there was an error during registration. Please try again with *register*.');
+  }
 }
 
 async function handleFirstServiceDuration(phone, body, session) {
@@ -389,95 +591,16 @@ async function handleFirstServicePrice(phone, body, session) {
   }
 
   const ctx = session.context;
-  const bookingCode = generateBookingCode();
-
-  try {
-    // Check if tenant already exists (prevents duplicate registration)
-    const existingTenant = await tenantModel.findByPhone(phone);
-    if (existingTenant) {
-      // Clear the stale registration session
-      await sessionService.clearSession(phone);
-      const existingLink = generateBookingLink(process.env.BOT_PHONE_NUMBER, existingTenant.booking_code);
-      await sendMessage(
-        phone,
-        `✅ *Registration Complete!*\n\n` +
-        `Your salon *${existingTenant.name}* is already registered and ready to use!\n\n` +
-        `📍 Location: ${existingTenant.location || 'Not set'}\n` +
-        `🔗 Booking Link:\n${existingLink}\n\n` +
-        `Type *HELP* to see your salon menu or forward the next message to your clients!`
-      );
-      return sendShareableBookingCard(phone, existingTenant, existingLink);
-    }
-    // Create the tenant
-    const tenant = await tenantModel.create({
-      name: ctx.salon_name,
-      location: ctx.location,
-      ownerPhone: phone,
-      bookingCode,
-      workingHours: ctx.working_hours,
-    });
-
-    // Create the first service
-    await serviceModel.create({
-      tenantId: tenant.id,
+  return completeSalonRegistration(
+    phone,
+    session,
+    [{
       name: ctx.temp_service_name,
-      durationMinutes: ctx.temp_service_duration,
+      duration_minutes: ctx.temp_service_duration,
       price,
-    });
-
-    // Get dynamic trial period days and create subscription
-    const trialPeriodDays = await systemSettingsModel.getTrialPeriodDays();
-    const trialExpiryDate = new Date();
-    trialExpiryDate.setDate(trialExpiryDate.getDate() + trialPeriodDays);
-
-    await subscriptionModel.create({
-      tenantId: tenant.id,
-      startDate: new Date(),
-      expiryDate: trialExpiryDate,
-      subscriptionStatus: 'trial',
-    });
-
-    const bookingLink = generateBookingLink(process.env.BOT_PHONE_NUMBER, bookingCode);
-
-    await sessionService.updateSession(phone, {
-      role: 'admin',
-      state: 'awaiting_more_services',
-      tenant_id: tenant.id,
-      context: {},
-    });
-
-    await sendMessage(
-      phone,
-      `✅ *Registration Complete!*\n\n` +
-      `👔 You are now the verified owner of *${tenant.name}*!\n\n` +
-      `🎁 *FREE TRIAL PERIOD* 🎁\n` +
-      `You have *${trialPeriodDays} days* to try all features for FREE!\n` +
-      `Your trial expires on: *${trialExpiryDate.toLocaleDateString()}*\n\n` +
-      `📍 Location: ${tenant.location}\n` +
-      `First service added: *${ctx.temp_service_name}* (${ctx.temp_service_duration} min, ${formatCurrency(price)})\n\n` +
-      `📲 *Easy Sharing:* Forward the next message directly to your clients, WhatsApp Status, or Instagram/TikTok bio — they just tap the link to book!\n\n` +
-      `📖 Type *HELP* or *9* anytime to manage your salon.\n\n` +
-      `Would you like to add another service? Type the service name or type *DONE* to finish setup.`
-    );
-
-    return sendShareableBookingCard(phone, tenant, bookingLink);
-  } catch (err) {
-    logger.error(`Registration error: ${err.message}`);
-
-    // Check for duplicate key error (user already registered)
-    if (err.message.includes('duplicate key') || err.message.includes('tenants_owner_phone_key')) {
-      // Clear any stale session
-      await sessionService.clearSession(phone);
-      return sendMessage(
-        phone,
-        `⚠️ *Registration Issue Detected*\n\n` +
-        `It looks like you may already have a salon registered with this number.\n\n` +
-        `Type *HELP* to access your salon menu, or contact support if you need assistance.`
-      );
-    }
-
-    return sendMessage(phone, 'Sorry, there was an error during registration. Please try again with *register*.');
-  }
+    }],
+    { finishImmediately: false }
+  );
 }
 
 async function handleMoreServices(phone, body, session) {
@@ -503,13 +626,26 @@ async function handleMoreServices(phone, body, session) {
     return null;
   }
 
-  // Treat as a new service name
-  await sessionService.updateSession(phone, {
-    state: 'add_service_name_reg',
-    context: { temp_service_name: body.trim() },
-  });
+  // Treat as bulk paste / template if formatted with prices, else single service name
+  const template = getTemplateByKeyword(body.trim());
+  const tenant = session.tenant_id ? await tenantModel.findById(session.tenant_id) : await tenantModel.findByPhone(phone);
+  if (template && tenant) {
+    return showAdminBulkPreview(phone, tenant, template.services, `${template.label} starter menu`);
+  }
 
-  // Skip directly to asking duration since we already have the name
+  const { services: parsed, skippedLines } = parseBulkServices(body.trim());
+  const isBulkOrPriced =
+    parsed.length >= 2 ||
+    (parsed.length === 1 && /\$|usd|[\-–—,|]/i.test(body.trim()));
+
+  if (isBulkOrPriced && tenant) {
+    const label = skippedLines.length
+      ? `parsed list (${skippedLines.length} line(s) skipped)`
+      : 'your price list';
+    return showAdminBulkPreview(phone, tenant, parsed, label);
+  }
+
+  // Treat as a single new service name
   await sessionService.updateSession(phone, {
     state: 'awaiting_reg_service_duration',
     context: { temp_service_name: body.trim() },
@@ -593,7 +729,7 @@ async function handleRegistrationGoBack(phone, session) {
     case 'awaiting_first_service_name': {
       return sendMessage(
         phone,
-        `Going back...\n\n⏰ Working hours set!\n\nNow let's add your first *service*. What is the service name? (e.g., "Haircut")\n_Type *BACK* to change your working hours_`
+        `Going back...\n\nPaste your price list (one per line, e.g. *Knotless Braids - $25 180m*), reply *HAIR* / *NAILS* / *BARBER*, or type one service name.\n_Type *BACK* to change your working hours_`
       );
     }
     case 'awaiting_first_service_duration': {
@@ -888,6 +1024,8 @@ async function showHelp(phone, tenant) {
     `🔟 *PDF* - Export appointments to PDF
 ` +
     `1️⃣1️⃣ *EDIT SERVICE* - Edit a service
+` +
+    `1️⃣2️⃣ *IMPORT* - Bulk add/edit services (paste or web form)
 
 ` +
     `*Examples:*
@@ -1399,6 +1537,145 @@ async function handleEditServiceMultiPrice(phone, body, session, tenant) {
     logger.error(`Edit service multi error: ${err.message}`);
     return sendMessage(phone, '❌ Error updating service. Please try again.');
   }
+}
+
+// --- Bulk Service Import & 1-Tap Mobile Web Editor ---
+
+async function startBulkImport(phone, tenant) {
+  const setupLink = generateServiceSetupLink(tenant.id);
+
+  await sessionService.setSession(phone, {
+    role: 'admin',
+    state: 'bulk_import_input',
+    tenant_id: tenant.id,
+    context: {},
+  });
+
+  return sendMessage(
+    phone,
+    `⚡ *Fast Bulk Service Import — ${tenant.name}*\n\n` +
+    `🌐 *Option 1 — 1-Tap Web Editor (Easiest!)*\n` +
+    `Add, paste, or edit your entire menu on one screen:\n${setupLink}\n_(Link valid for 24 hours)_\n\n` +
+    `📋 *Option 2 — Paste Your Price List Right Here*\n` +
+    `Send all services in ONE message (one per line), e.g.:\n` +
+    `Knotless Braids - $25 180m\n` +
+    `Wash & Blowdry - $10 45m\n` +
+    `Gel Polish - $8\n\n` +
+    `🎯 *Option 3 — Starter Templates*\n` +
+    `Reply *HAIR*, *NAILS*, or *BARBER* to load a ready-made list.\n\n` +
+    `_Type *BACK* to return to main menu_`
+  );
+}
+
+async function showAdminBulkPreview(phone, tenant, draftServices, sourceLabel) {
+  await sessionService.setSession(phone, {
+    role: 'admin',
+    state: 'bulk_import_confirm',
+    tenant_id: tenant.id,
+    context: { draft_services: draftServices },
+  });
+
+  const table = formatServiceTable(draftServices);
+  return sendMessage(
+    phone,
+    `📋 *Import Preview (${sourceLabel})* — ${draftServices.length} service${draftServices.length === 1 ? '' : 's'}:\n\n` +
+    `${table}\n\n` +
+    `*Options:*\n` +
+    `1️⃣ Type *1* (or *CONFIRM*) — Add all to your salon\n` +
+    `⏱️ *Adjust durations:* e.g. type *1 180, 3 45*\n` +
+    `2️⃣ Type *2* (or *CANCEL*) — Cancel`
+  );
+}
+
+async function handleBulkImportInput(phone, body, session, tenant) {
+  const trimmed = body.trim();
+  const lower = trimmed.toLowerCase();
+
+  if (lower === 'cancel' || lower === 'back') {
+    await sessionService.clearSession(phone);
+    return showHelp(phone, tenant);
+  }
+
+  const template = getTemplateByKeyword(trimmed);
+  if (template) {
+    return showAdminBulkPreview(phone, tenant, template.services, `${template.label} starter menu`);
+  }
+
+  const { services: parsed, skippedLines } = parseBulkServices(trimmed);
+  if (parsed.length === 0) {
+    return sendMessage(
+      phone,
+      `❌ I couldn't find any services with prices in that message.\n\n` +
+      `Try pasting lines like:\n` +
+      `Knotless Braids - $25 180m\n` +
+      `Gel Polish - $8\n\n` +
+      `Or reply *HAIR*, *NAILS*, *BARBER*, or *BACK* for menu.`
+    );
+  }
+
+  const label = skippedLines.length
+    ? `${parsed.length} parsed, ${skippedLines.length} skipped`
+    : 'pasted price list';
+  return showAdminBulkPreview(phone, tenant, parsed, label);
+}
+
+async function handleBulkImportConfirm(phone, body, session, tenant) {
+  const input = body.trim();
+  const lower = input.toLowerCase();
+  const draftServices = session.context?.draft_services || [];
+
+  if (lower === '2' || lower === 'cancel' || lower === 'back') {
+    await sessionService.clearSession(phone);
+    return sendMessage(phone, 'Bulk import cancelled. Type *HELP* or *9* for your main menu.');
+  }
+
+  const override = applyDurationOverrides(input, draftServices);
+  if (override) {
+    return showAdminBulkPreview(
+      phone,
+      tenant,
+      override.services,
+      `updated durations (${override.updatedCount} changed)`
+    );
+  }
+
+  if (lower === '1' || lower === 'confirm' || lower === 'yes') {
+    if (draftServices.length === 0) {
+      await sessionService.clearSession(phone);
+      return sendMessage(phone, 'No services to import. Type *12* to try again.');
+    }
+
+    let addedCount = 0;
+    const existing = await serviceModel.findByTenant(tenant.id);
+    const existingNames = new Set(existing.map((s) => s.name.trim().toLowerCase()));
+
+    for (const s of draftServices) {
+      if (existingNames.has(s.name.trim().toLowerCase())) {
+        continue;
+      }
+      await serviceModel.create({
+        tenantId: tenant.id,
+        name: s.name,
+        durationMinutes: s.duration_minutes,
+        price: s.price,
+      });
+      existingNames.add(s.name.trim().toLowerCase());
+      addedCount++;
+    }
+
+    await sessionService.clearSession(phone);
+    const skippedDupes = draftServices.length - addedCount;
+    const dupeNote = skippedDupes > 0 ? `\n_(Skipped ${skippedDupes} duplicate service name${skippedDupes === 1 ? '' : 's'} already in your menu.)_` : '';
+
+    return sendMessage(
+      phone,
+      `✅ *Imported ${addedCount} service${addedCount === 1 ? '' : 's'}!*\n` +
+      `Your salon now has *${existingNames.size}* service(s) ready for client bookings.${dupeNote}\n\n` +
+      `Type *3* to view all services or *7* for your ready-to-share booking link.`
+    );
+  }
+
+  return sendMessage(phone, 'Reply *1* to save all services, tweak durations like *1 180, 3 45*, or *2* to cancel.');
 }
 
 module.exports = {
