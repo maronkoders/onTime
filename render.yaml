@@ -1,19 +1,21 @@
-# Render Blueprint for OnTime (Render Web Service + Neon PostgreSQL)
-# Deploy: Render Dashboard -> New -> Blueprint -> connect maronkoders/onTime
-# NOTE: Change `plan: free` to `plan: starter` ($7/mo) once onboarding paying salons
-# so Baileys stays 24/7 connected and daily cron jobs fire reliably without spin-downs.
+# Render Blueprint for OnTime PRODUCTION (Render Web Service + Neon Production PostgreSQL)
+# Production ALWAYS deploys from `main` and connects ONLY to the Neon `production` DB branch.
+# Local / feature development runs on `develop` against the isolated Neon `dev` DB branch.
+# NOTE: Change `plan: free` to `plan: starter` ($7/mo) once onboarding paying salons.
 services:
   - type: web
     name: ontime-salon-booking
     runtime: node
     plan: free
     region: frankfurt
-    branch: feat/baileys
+    branch: main
     buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
+        value: production
+      - key: APP_ENV
         value: production
       - key: TZ
         value: Africa/Harare

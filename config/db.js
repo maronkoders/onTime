@@ -36,7 +36,20 @@ function sanitizeConnectionString(url) {
   }
 }
 
-logger.info(`PostgreSQL pool configured (SSL: ${useSsl ? 'enabled' : 'disabled'})`);
+function extractSafeHost(url) {
+  if (!url) return 'not-configured';
+  try {
+    const parsed = new URL(url);
+    return `${parsed.hostname}/${parsed.pathname.replace(/^\//, '')}`;
+  } catch (_) {
+    return 'unknown-host';
+  }
+}
+
+const dbHost = extractSafeHost(dbUrl);
+const appEnv = process.env.APP_ENV || process.env.NODE_ENV || 'development';
+
+logger.info(`PostgreSQL pool configured (env: ${appEnv}, host: ${dbHost}, SSL: ${useSsl ? 'enabled' : 'disabled'})`);
 
 const pool = new Pool({
   connectionString: sanitizeConnectionString(dbUrl),
@@ -79,4 +92,4 @@ async function getClient() {
   return pool.connect();
 }
 
-module.exports = { query, initDatabase, getClient, pool };
+module.exports = { query, initDatabase, getClient, pool, dbHost };

@@ -18,6 +18,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.5.1] - 2026-12-23
+
+### Added
+- **Non-Destructive Database Migration Guardrails & Environment Separation**:
+  - Upgraded `scripts/migrate-all.js` with a `schema_migrations` tracking table (SHA-256 checksums so applied migrations are never re-run), transactional execution with savepoints, and an automatic blocker rejecting destructive SQL (`DROP TABLE`, `DROP COLUMN`, `TRUNCATE`, `DELETE FROM`).
+  - Hard-locked `scripts/migrate-db-reset.js` against running in production (`NODE_ENV=production`, `APP_ENV=production`, or Render) and required `--confirm-reset-dev` locally.
+  - Added zero-dependency JSON snapshot backup command `npm run db:backup` (`scripts/backup-db.js`, ignored in `.gitignore`).
+  - Added `APP_ENV` and masked database host logging in `config/db.js`.
+  - Switched production `render.yaml` Blueprint to `branch: main` (separating `main` + Neon `production` from `develop` + Neon `dev`) and documented the safe rollout playbook in `DEPLOYMENT_WORKFLOW.md`.
+
+---
+
 ## [1.5.0] - 2026-12-23
 
 ### Added
@@ -144,7 +156,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-[Unreleased]: https://github.com/maronkoders/onTime/compare/v1.5.0...feat/baileys
+[Unreleased]: https://github.com/maronkoders/onTime/compare/v1.5.1...main
+[1.5.1]: https://github.com/maronkoders/onTime/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/maronkoders/onTime/compare/v1.4.3...v1.5.0
 [1.4.3]: https://github.com/maronkoders/onTime/compare/v1.4.2...v1.4.3
 [1.4.2]: https://github.com/maronkoders/onTime/compare/v1.4.1...v1.4.2

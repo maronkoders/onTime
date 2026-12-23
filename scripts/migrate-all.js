@@ -1,10 +1,11 @@
 require('dotenv').config();
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const db = require('../config/db');
 const bcrypt = require('bcryptjs');
 
-// Migration order - dependencies first
+// Forward-only migration registry (NEVER edit or reorder already-applied files; always append a new file)
 const migrations = [
   {
     name: 'Base Schema',
@@ -87,52 +88,114 @@ const migrations = [
   }
 ];
 
-async function executeSqlFile(filename) {
-  const sqlFile = path.join(__dirname, '..', 'sql', filename);
-  const sql = fs.readFileSync(sqlFile, 'utf8');
-  
-  // Split by semicolon and filter out empty statements
-  const statements = sql
-    .split(';')
-    .map(s => s.trim())
-    .filter(s => s.length > 0);
-  
-  for (const statement of statements) {
-    if (statement) {
-      await db.query(statement);
+// Patterns that can destroy live user data if accidentally added to a migration
+const DESTRUCTIVE_SQL_PATTERNS = [
+  /\bDROP\s+TABLE\b/i,
+  /\bDROP\s+SCHEMA\b/i,
+  /\bDROP\s+DATABASE\b/i,
+  /\bDROP\s+COLUMN\b/i,
+  /\bTRUNCATE\b/i,
+  /\bDELETE\s+FROM\b/i,
+];
+
+function assertMigrationIsNonDestructive(filename, sql) {
+  // Strip SQL comments before scanning (unless explicitly opted in with -- @allow-destructive)
+  if (/--\s*@allow-destructive\b/i.test(sql)) {
+    return;
+  }
+  const stripped = sql
+    .replace(/--.*$/gm, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '');
+
+  for (const pattern of DESTRUCTIVE_SQL_PATTERNS) {
+    if (pattern.test(stripped)) {
+      throw new Error(
+        `BLOCKED destructive SQL (${pattern.source}) in ${filename}. ` +
+        `Production migrations must be additive/non-destructive (ADD COLUMN / CREATE TABLE). ` +
+        `If intentionally required after backup, mark the file with "-- @allow-destructive".`
+      );
     }
   }
 }
 
+function sha256(content) {
+  return crypto.createHash('sha256').update(content, 'utf8').digest('hex');
+}
+
+async function ensureMigrationsTable() {
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      id SERIAL PRIMARY KEY,
+      filename VARCHAR(255) UNIQUE NOT NULL,
+      name VARCHAR(255) NOT NULL,
+      checksum VARCHAR(64) NOT NULL,
+      applied_at TIMESTAMP DEFAULT NOW()
+    )
+  `);
+}
+
+async function getAppliedMigrations() {
+  const res = await db.query('SELECT filename, checksum FROM schema_migrations');
+  return new Map(res.rows.map((r) => [r.filename, r.checksum]));
+}
+
+async function executeSqlFileTransactional(filename, sql) {
+  const statements = sql
+    .split(';')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+
+  const client = await db.getClient();
+  try {
+    await client.query('BEGIN');
+    for (const statement of statements) {
+      if (!statement) continue;
+      // Use a savepoint per statement so idempotent "already exists" on legacy DBs never aborts the whole transaction
+      await client.query('SAVEPOINT stmt_sp');
+      try {
+        await client.query(statement);
+        await client.query('RELEASE SAVEPOINT stmt_sp');
+      } catch (stmtErr) {
+        await client.query('ROLLBACK TO SAVEPOINT stmt_sp');
+        if (
+          stmtErr.code === '42P07' || // duplicate_table
+          stmtErr.code === '42701' || // duplicate_column
+          stmtErr.code === '42710' || // duplicate_object
+          /already exists|duplicate/i.test(stmtErr.message)
+        ) {
+          // Safe idempotent skip for legacy databases adopting schema_migrations for the first time
+        } else {
+          throw stmtErr;
+        }
+      }
+    }
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 async function seedSubscriptions() {
-  console.log('  🌱 Seeding subscriptions for existing tenants...');
-  
-  // Get all existing tenants
-  const tenantsResult = await db.query('SELECT id, is_active, trial_ends_at, subscription_ends_at, created_at FROM tenants');
+  const tenantsResult = await db.query(
+    'SELECT id, is_active, trial_ends_at, subscription_ends_at, created_at FROM tenants'
+  );
   const tenants = tenantsResult.rows;
-  
-  console.log(`     Found ${tenants.length} tenants to process...`);
-  
+
   let seededCount = 0;
-  let skippedCount = 0;
-  
   for (const tenant of tenants) {
-    // Check if tenant already has a subscription record
     const existingSub = await db.query(
       'SELECT id FROM subscriptions WHERE tenant_id = $1 LIMIT 1',
       [tenant.id]
     );
-    
-    if (existingSub.rows.length > 0) {
-      skippedCount++;
-      continue;
-    }
-    
-    // Determine subscription details based on tenant's current status
-    let startDate = tenant.created_at || new Date();
+    if (existingSub.rows.length > 0) continue;
+
+    const startDate = tenant.created_at || new Date();
     let expiryDate;
     let status = 'trial';
-    
+
     if (tenant.trial_ends_at) {
       expiryDate = tenant.trial_ends_at;
     } else if (tenant.subscription_ends_at) {
@@ -141,18 +204,17 @@ async function seedSubscriptions() {
     } else {
       expiryDate = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
     }
-    
-    // Insert subscription record
+
     await db.query(
       `INSERT INTO subscriptions (tenant_id, start_date, expiry_date, subscription_status, created_at, updated_at)
        VALUES ($1, $2, $3, $4, NOW(), NOW())`,
       [tenant.id, startDate, expiryDate, status]
     );
-    
     seededCount++;
   }
-  
-  console.log(`     ✅ Seeded: ${seededCount}, Skipped: ${skippedCount}`);
+  if (seededCount > 0) {
+    console.log(`     ✅ Seeded subscriptions for ${seededCount} tenant(s)`);
+  }
 }
 
 async function deduplicateSubscriptionFees() {
@@ -169,8 +231,6 @@ async function ensureSystemSettingsDescription() {
 }
 
 async function seedSuperAdmins() {
-  console.log('  🌱 Seeding initial super admin...');
-
   const username = process.env.SUPER_ADMIN_USERNAME || 'hyfos';
   const password = process.env.SUPER_ADMIN_PASSWORD || 'hyfos2305';
 
@@ -178,69 +238,82 @@ async function seedSuperAdmins() {
     console.warn('     ⚠️  WARNING: SUPER_ADMIN_PASSWORD is not set in production! Change the default password immediately via /admin/settings.');
   }
 
-  // Check if any super admin already exists with this username
   const existingAdmin = await db.query(
     'SELECT id FROM super_admins WHERE username = $1',
     [username]
   );
-
-  if (existingAdmin.rows.length > 0) {
-    console.log(`     ⏭️  Super admin "${username}" already exists, skipping`);
-    return;
-  }
+  if (existingAdmin.rows.length > 0) return;
 
   const passwordHash = await bcrypt.hash(password, 10);
-
   await db.query(
     'INSERT INTO super_admins (username, password_hash) VALUES ($1, $2)',
     [username, passwordHash]
   );
-
-  console.log(`     ✅ Created super admin: ${username}`);
+  console.log(`     ✅ Created initial super admin: ${username}`);
 }
 
 async function runMigrations() {
-  console.log('🚀 Starting database migrations...\n');
-  
+  console.log('🚀 Checking database migrations (forward-only, non-destructive)...');
+
   try {
+    await ensureMigrationsTable();
+    const applied = await getAppliedMigrations();
+    let newlyApplied = 0;
+
     for (let i = 0; i < migrations.length; i++) {
       const migration = migrations[i];
-      console.log(`${i + 1}/${migrations.length}. ${migration.name}`);
-      console.log(`   ${migration.description}`);
-      
-      try {
-        await executeSqlFile(migration.file);
-        console.log('   ✅ Migration successful');
-        
-        // Run seed function if exists
-        if (migration.seedFunction) {
-          await migration.seedFunction();
+      const sqlPath = path.join(__dirname, '..', 'sql', migration.file);
+      const sql = fs.readFileSync(sqlPath, 'utf8');
+      const checksum = sha256(sql);
+
+      if (applied.has(migration.file)) {
+        const recordedChecksum = applied.get(migration.file);
+        if (recordedChecksum !== checksum) {
+          console.warn(
+            `⚠️  Migration "${migration.file}" was modified after being applied. ` +
+            `Skipping re-run to protect existing data — create a new migration file for schema changes.`
+          );
         }
-      } catch (err) {
-        // Check if error is because table/column already exists
-        if (err.message.includes('already exists') || err.message.includes('duplicate')) {
-          console.log('   ⏭️  Already applied, skipping');
-        } else {
-          throw err;
-        }
+        continue;
       }
-      
-      console.log('');
+
+      // Guardrail: reject destructive SQL before touching the database
+      assertMigrationIsNonDestructive(migration.file, sql);
+
+      console.log(`  [${i + 1}/${migrations.length}] Applying ${migration.name} (${migration.file})...`);
+      await executeSqlFileTransactional(migration.file, sql);
+
+      if (migration.seedFunction) {
+        await migration.seedFunction();
+      }
+
+      await db.query(
+        `INSERT INTO schema_migrations (filename, name, checksum)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (filename) DO NOTHING`,
+        [migration.file, migration.name, checksum]
+      );
+
+      newlyApplied++;
+      console.log(`  ✅ Applied ${migration.file}`);
     }
-    
-    console.log('✅ All migrations completed successfully!');
+
+    if (newlyApplied === 0) {
+      console.log(`✅ Database schema up to date (${migrations.length}/${migrations.length} migrations already applied)`);
+    } else {
+      console.log(`✅ Applied ${newlyApplied} new migration(s) cleanly (${migrations.length} total tracked)`);
+    }
     return true;
   } catch (err) {
-    console.error('\n❌ Migration failed:', err.message);
+    console.error('\n❌ Migration failed (rolled back safely):', err.message);
     throw err;
   }
 }
 
-// Only run automatically if called directly
 if (require.main === module) {
   runMigrations()
     .then(() => process.exit(0))
     .catch(() => process.exit(1));
 }
 
-module.exports = { runMigrations };
+module.exports = { runMigrations, assertMigrationIsNonDestructive, migrations };

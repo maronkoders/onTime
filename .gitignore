@@ -10,3 +10,6 @@ logs/
 # Local growth/outreach leads & screenshots (contains personal phone numbers)
 leads/
 temp/*.pdf
+
+# Local database backups (contain live customer data)
+backups/
