@@ -496,7 +496,8 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
       btn.textContent = 'Saving...';
 
       try {
-        const res = await fetch('/setup/' + encodeURIComponent(TOKEN) + '/save', {
+        const basePath = window.location.pathname.replace(/\/+$/, '');
+        const res = await fetch(basePath + '/save', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ services: clean, deposit })
@@ -535,9 +536,9 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
 </html>`;
 }
 
-// Middleware to verify signed setup token
+// Middleware to verify short setup token
 async function requireValidSetupToken(req, res, next) {
-  const verified = verifySetupToken(req.params.token);
+  const verified = await verifySetupToken(req.params.token);
   if (!verified) {
     if (req.method === 'GET') {
       return res.status(401).send(renderExpiredPage());

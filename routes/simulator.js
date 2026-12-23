@@ -1,6 +1,7 @@
 const express = require('express');
 const path = require('path');
 const messageEmitter = require('../services/messageEmitter');
+const { normalizePhone } = require('../utils/helpers');
 const logger = require('../utils/logger');
 
 const router = express.Router();
@@ -10,7 +11,7 @@ router.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'simulator.html'));
 });
 
-// SSE endpoint — streams outgoing bot messages to the web UI
+// SSE endpoint — streams outgoing bot messages (including simulated POP images) to the web UI
 router.get('/events', (req, res) => {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
@@ -29,36 +30,35 @@ router.get('/events', (req, res) => {
   });
 });
 
-// Receives messages from the web UI, forwards to the webhook handler
-router.post('/send', express.json(), async (req, res) => {
-  const { phone, message } = req.body;
+// Receives text or image POP messages from the web UI and routes straight to webhook.routeMessage
+router.post('/send', express.json({ limit: '12mb' }), async (req, res) => {
+  const { phone, message, imageDataUrl, fileName } = req.body || {};
+  const text = (message || '').trim();
 
-  if (!phone || !message) {
-    return res.status(400).json({ error: 'phone and message are required' });
+  if (!phone || (!text && !imageDataUrl)) {
+    return res.status(400).json({ error: 'phone and message (or image) are required' });
   }
 
   try {
-    // Simulate a Twilio webhook payload
-    const webhookPayload = {
-      From: `whatsapp:${phone}`,
-      Body: message,
-      To: `whatsapp:${process.env.BOT_PHONE_NUMBER || '+14155238886'}`,
-      MessageSid: `SIM${Date.now()}`,
-      AccountSid: 'simulator',
-    };
+    let media = null;
+    if (imageDataUrl && typeof imageDataUrl === 'string') {
+      const match = imageDataUrl.match(/^data:([^;]+);base64,(.+)$/);
+      if (match) {
+        const mimetype = match[1];
+        const buffer = Buffer.from(match[2], 'base64');
+        media = {
+          type: mimetype.startsWith('image/') ? 'image' : 'document',
+          mimetype,
+          buffer,
+          fileName: fileName || 'proof_of_payment.jpg',
+          caption: text,
+        };
+      }
+    }
 
-    // Import and call the webhook handler logic directly
-    const { handleIncoming } = require('../controllers/webhook');
-
-    // Create a mock req/res to pass to the webhook handler
-    const mockReq = {
-      body: webhookPayload,
-    };
-    const mockRes = {
-      status: () => ({ send: () => {} }),
-    };
-
-    await handleIncoming(mockReq, mockRes);
+    const { routeMessage } = require('../controllers/webhook');
+    const normalizedPhone = normalizePhone(phone);
+    await routeMessage(normalizedPhone, text, media);
 
     res.json({ ok: true });
   } catch (err) {

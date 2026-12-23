@@ -37,7 +37,22 @@ async function sendMessage(to, body) {
   }
 }
 
-async function sendImage(to, buffer, caption = '') {
+async function sendImage(to, buffer, caption = '', mimetype = 'image/jpeg') {
+  const toFormatted = to.startsWith('whatsapp:') ? to : formatPhoneForWhatsApp(to);
+  const imageDataUrl = buffer ? `data:${mimetype};base64,${buffer.toString('base64')}` : null;
+
+  messageEmitter.emit('outgoing', {
+    to: toFormatted,
+    body: caption || '[Proof of Payment image]',
+    imageDataUrl,
+    timestamp: new Date().toISOString(),
+  });
+
+  if (!twilioClient || !WHATSAPP_FROM) {
+    logger.info(`[SIMULATOR] Image to ${toFormatted}: ${caption}`);
+    return null;
+  }
+
   return sendMessage(to, caption || '[Proof of Payment image received]');
 }
 

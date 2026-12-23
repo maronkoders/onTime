@@ -440,7 +440,7 @@ async function completeSalonRegistration(phone, session, servicesToCreate, { fin
     });
 
     const bookingLink = generateBookingLink(process.env.BOT_PHONE_NUMBER, bookingCode);
-    const setupLink = generateServiceSetupLink(tenant.id);
+    const setupLink = await generateServiceSetupLink(tenant.id);
 
     await sessionService.setSession(phone, {
       role: 'admin',
@@ -1444,7 +1444,7 @@ async function handleEditServiceMultiPrice(phone, body, session, tenant) {
 // --- 1-Tap Mobile Web Salon Setup Editor (Services + Booking Deposit Settings) ---
 
 async function sendWebServiceEditorLink(phone, tenant) {
-  const setupLink = generateServiceSetupLink(tenant.id);
+  const setupLink = await generateServiceSetupLink(tenant.id);
   await sessionService.clearSession(phone);
 
   return sendMessage(

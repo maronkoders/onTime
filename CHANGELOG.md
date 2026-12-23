@@ -18,6 +18,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.4.1] - 2026-12-23
+
+### Changed
+- Replaced ~80-character base64url `/setup/<payload>.<sig>` tokens with short 12-character alphanumeric `/s/<token>` links stored in PostgreSQL (`sql/migration_setup_tokens.sql`, `services/serviceImporter.js`, `routes/serviceSetup.js`, `server.js`) so WhatsApp never truncates or italicizes setup URLs (legacy `/setup/...` links remain backwards-compatible).
+- Enhanced the local WhatsApp simulator (`public/simulator.html`, `routes/simulator.js`, `services/whatsappTwilio.js`) with 1-click Salon Owner / Client phone switching, Proof of Payment image upload (`📎`), and clickable URL preservation.
+
+### Fixed
+- Fixed simulator URL formatter splitting URLs containing underscores (`_`) into italics (`public/simulator.html`).
+
+---
+
 ## [1.4.0] - 2026-12-23
 
 ### Added
@@ -105,7 +116,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-[Unreleased]: https://github.com/maronkoders/onTime/compare/v1.4.0...feat/baileys
+[Unreleased]: https://github.com/maronkoders/onTime/compare/v1.4.1...feat/baileys
+[1.4.1]: https://github.com/maronkoders/onTime/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/maronkoders/onTime/compare/e8a1815...v1.4.0
 [1.3.0]: https://github.com/maronkoders/onTime/compare/7a72909...e8a1815
 [1.2.1]: https://github.com/maronkoders/onTime/compare/2442e5e...7a72909

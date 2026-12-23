@@ -74,6 +74,11 @@ const migrations = [
     name: 'Booking Deposits & POP Verification',
     file: 'migration_booking_deposits.sql',
     description: 'Adds per-salon deposit settings and appointment POP verification columns'
+  },
+  {
+    name: 'Short Setup Link Tokens',
+    file: 'migration_setup_tokens.sql',
+    description: 'Creates setup_tokens table for short 12-character /s/<token> links'
   }
 ];
 

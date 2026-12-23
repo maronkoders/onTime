@@ -210,7 +210,8 @@ if (process.env.NODE_ENV !== 'production') {
   app.use('/simulator', simulatorRoutes);
 }
 
-// 1-Tap Mobile Web Service Editor (signed expiring links for salon owners)
+// 1-Tap Mobile Web Salon Setup Editor (short /s/<token> + backwards-compatible /setup/<token>)
+app.use('/s', serviceSetupRoutes);
 app.use('/setup', serviceSetupRoutes);
 
 // Super Admin Dashboard

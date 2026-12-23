@@ -19,18 +19,17 @@
 
     .chat-container {
       width: 100%;
-      max-width: 500px;
+      max-width: 540px;
       height: 100vh;
-      max-height: 750px;
+      max-height: 820px;
       display: flex;
       flex-direction: column;
       background: #0b141a;
-      border-radius: 8px;
+      border-radius: 10px;
       overflow: hidden;
-      box-shadow: 0 0 40px rgba(0,0,0,0.4);
+      box-shadow: 0 0 40px rgba(0,0,0,0.45);
     }
 
-    /* Header */
     .chat-header {
       background: #202c33;
       padding: 10px 16px;
@@ -49,60 +48,61 @@
       align-items: center;
       justify-content: center;
       font-weight: 700;
-      font-size: 18px;
+      font-size: 16px;
       color: #fff;
     }
 
-    .chat-header .info h3 {
-      font-size: 16px;
-      font-weight: 500;
-      color: #e9edef;
-    }
+    .chat-header .info h3 { font-size: 16px; font-weight: 600; color: #e9edef; }
+    .chat-header .info p { font-size: 12px; color: #8696a0; }
 
-    .chat-header .info p {
-      font-size: 12px;
-      color: #8696a0;
-    }
-
-    /* Phone input bar */
     .phone-bar {
       background: #202c33;
-      padding: 8px 16px;
+      padding: 8px 14px;
       display: flex;
-      align-items: center;
+      flex-direction: column;
       gap: 8px;
       border-bottom: 1px solid #2a3942;
     }
 
-    .phone-bar label {
-      font-size: 13px;
+    .role-tabs { display: flex; gap: 6px; }
+    .role-tab {
+      flex: 1;
+      padding: 6px 10px;
+      border-radius: 7px;
+      border: 1px solid #2a3942;
+      background: #111b21;
       color: #8696a0;
-      white-space: nowrap;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .role-tab.active {
+      background: #005c4b;
+      color: #e9edef;
+      border-color: #00a884;
     }
 
-    .phone-bar input {
+    .phone-row { display: flex; align-items: center; gap: 8px; }
+    .phone-row label { font-size: 12px; color: #8696a0; white-space: nowrap; }
+    .phone-row input {
       flex: 1;
       background: #2a3942;
       border: none;
       border-radius: 8px;
-      padding: 6px 12px;
+      padding: 6px 10px;
       color: #e9edef;
-      font-size: 14px;
+      font-size: 13px;
       outline: none;
     }
+    .phone-row input:focus { box-shadow: 0 0 0 1px #00a884; }
 
-    .phone-bar input:focus {
-      box-shadow: 0 0 0 1px #00a884;
-    }
-
-    /* Messages area */
     .chat-messages {
       flex: 1;
       overflow-y: auto;
       padding: 16px;
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 6px;
       background: #0b141a;
       background-image: url("data:image/svg+xml,%3Csvg width='60' height='60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%23111b21' fill-opacity='0.6'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/svg%3E");
     }
@@ -111,7 +111,7 @@
     .chat-messages::-webkit-scrollbar-thumb { background: #374045; border-radius: 3px; }
 
     .message {
-      max-width: 80%;
+      max-width: 84%;
       padding: 8px 12px;
       border-radius: 8px;
       font-size: 14px;
@@ -119,6 +119,16 @@
       position: relative;
       word-wrap: break-word;
       white-space: pre-wrap;
+    }
+
+    .message a { color: #53bdeb; text-decoration: underline; word-break: break-all; }
+    .message img.pop-thumb {
+      display: block;
+      max-width: 240px;
+      max-height: 240px;
+      border-radius: 6px;
+      margin-bottom: 6px;
+      border: 1px solid rgba(255,255,255,0.12);
     }
 
     .message .time {
@@ -153,52 +163,62 @@
       text-align: center;
     }
 
-    /* Input area */
     .chat-input {
       background: #202c33;
-      padding: 10px 16px;
+      padding: 10px 12px;
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       border-top: 1px solid #2a3942;
     }
 
-    .chat-input input {
+    .chat-input input[type="text"] {
       flex: 1;
       background: #2a3942;
       border: none;
       border-radius: 8px;
-      padding: 10px 14px;
+      padding: 10px 12px;
       color: #e9edef;
-      font-size: 15px;
+      font-size: 14px;
       outline: none;
     }
 
-    .chat-input input:focus {
-      box-shadow: 0 0 0 1px #00a884;
-    }
-
+    .chat-input input[type="text"]:focus { box-shadow: 0 0 0 1px #00a884; }
     .chat-input input::placeholder { color: #8696a0; }
 
-    .chat-input button {
+    .icon-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      border: none;
+      background: #2a3942;
+      color: #e9edef;
+      font-size: 18px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .icon-btn:hover { background: #3b4a54; }
+
+    .send-btn {
       width: 42px;
       height: 42px;
       border-radius: 50%;
       border: none;
       background: #00a884;
       color: #fff;
-      font-size: 20px;
+      font-size: 19px;
       cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: center;
-      transition: background 0.2s;
+      flex-shrink: 0;
     }
+    .send-btn:hover { background: #06cf9c; }
+    .send-btn:disabled { background: #2a3942; cursor: default; }
 
-    .chat-input button:hover { background: #06cf9c; }
-    .chat-input button:disabled { background: #2a3942; cursor: default; }
-
-    /* WhatsApp-style formatting */
     .message b { font-weight: 600; }
     .message pre {
       background: rgba(0,0,0,0.25);
@@ -211,13 +231,6 @@
       margin: 6px 0;
       line-height: 1.4;
     }
-    .message code {
-      font-family: 'Courier New', Courier, monospace;
-      font-size: 13px;
-      background: rgba(0,0,0,0.2);
-      padding: 1px 4px;
-      border-radius: 3px;
-    }
   </style>
 </head>
 <body>
@@ -226,22 +239,30 @@
       <div class="avatar">OT</div>
       <div class="info">
         <h3>OnTime Bot</h3>
-        <p>WhatsApp Simulator</p>
+        <p>Local WhatsApp Simulator (Text + POP Image Upload)</p>
       </div>
     </div>
 
     <div class="phone-bar">
-      <label>Your phone:</label>
-      <input type="text" id="phoneInput" value="+263775635191" placeholder="+263..." />
+      <div class="role-tabs">
+        <button type="button" class="role-tab active" id="tabOwner" onclick="switchRole('owner')">💇 Salon Owner (+263775635191)</button>
+        <button type="button" class="role-tab" id="tabClient" onclick="switchRole('client')">👤 Client (+263771112222)</button>
+      </div>
+      <div class="phone-row">
+        <label>Active phone:</label>
+        <input type="text" id="phoneInput" value="+263775635191" placeholder="+263..." />
+      </div>
     </div>
 
     <div class="chat-messages" id="messages">
-      <div class="system-msg">Messages are simulated locally — no Twilio needed</div>
+      <div class="system-msg">Local simulator ready — switch between Salon Owner &amp; Client above, or click 📎 to upload a POP screenshot</div>
     </div>
 
     <div class="chat-input">
-      <input type="text" id="msgInput" placeholder="Type a message" autocomplete="off" />
-      <button id="sendBtn" title="Send">&#10148;</button>
+      <input type="file" id="popFile" accept="image/*,.pdf" style="display:none" />
+      <button type="button" class="icon-btn" id="attachBtn" title="Upload Proof of Payment screenshot">📎</button>
+      <input type="text" id="msgInput" placeholder="Type a message (e.g. register, 12, book CODE, APPROVE)" autocomplete="off" />
+      <button type="button" class="send-btn" id="sendBtn" title="Send">&#10148;</button>
     </div>
   </div>
 
@@ -249,38 +270,90 @@
     const messagesEl = document.getElementById('messages');
     const msgInput = document.getElementById('msgInput');
     const sendBtn = document.getElementById('sendBtn');
+    const attachBtn = document.getElementById('attachBtn');
+    const popFile = document.getElementById('popFile');
     const phoneInput = document.getElementById('phoneInput');
+
+    const chatHistory = {
+      '+263775635191': [],
+      '+263771112222': [],
+    };
 
     function getTime() {
       return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     }
 
-    function formatWhatsApp(text) {
-      // Code blocks: ```text``` (multiline)
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    function formatWhatsApp(raw) {
+      let text = escapeHtml(raw);
+      // Protect URLs before applying WhatsApp * _ ~ formatting so underscores in links never split URLs
+      const urls = [];
+      text = text.replace(/(https?:\/\/[^\s<]+)/g, (match) => {
+        const idx = urls.length;
+        urls.push(match);
+        return `@@URL${idx}@@`;
+      });
       text = text.replace(/```([\s\S]*?)```/g, '<pre>$1</pre>');
-      // Bold: *text*
       text = text.replace(/\*(.*?)\*/g, '<b>$1</b>');
-      // Italic: _text_
       text = text.replace(/_(.*?)_/g, '<i>$1</i>');
-      // Strikethrough: ~text~
       text = text.replace(/~(.*?)~/g, '<s>$1</s>');
+      text = text.replace(/@@URL(\d+)@@/g, (_, i) => {
+        const u = urls[Number(i)];
+        return `<a href="${u}" target="_blank" rel="noopener">${u}</a>`;
+      });
       return text;
     }
 
-    function addMessage(text, type) {
+    function renderHistory(phone) {
+      const list = chatHistory[phone] || [];
+      messagesEl.innerHTML = '<div class="system-msg">Viewing chat as <b>' + escapeHtml(phone) + '</b> — click links directly or use 📎 to upload a POP screenshot</div>';
+      list.forEach((item) => appendBubble(item));
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function appendBubble(item) {
       const div = document.createElement('div');
-      div.className = `message ${type}`;
-      div.innerHTML = `${formatWhatsApp(text)}<span class="time">${getTime()}</span>`;
+      div.className = `message ${item.type}`;
+      let html = '';
+      if (item.imageDataUrl && item.imageDataUrl.startsWith('data:image/')) {
+        html += `<img class="pop-thumb" src="${item.imageDataUrl}" alt="POP" />`;
+      }
+      html += `${formatWhatsApp(item.text)}<span class="time">${item.time}</span>`;
+      div.innerHTML = html;
       messagesEl.appendChild(div);
       messagesEl.scrollTop = messagesEl.scrollHeight;
     }
 
-    async function sendMessage() {
-      const text = msgInput.value.trim();
-      const phone = phoneInput.value.trim();
-      if (!text || !phone) return;
+    function recordMessage(phone, text, type, imageDataUrl = null) {
+      if (!chatHistory[phone]) chatHistory[phone] = [];
+      const item = { text, type, imageDataUrl, time: getTime() };
+      chatHistory[phone].push(item);
+      if (phoneInput.value.trim() === phone) {
+        appendBubble(item);
+      }
+    }
 
-      addMessage(text, 'sent');
+    function switchRole(role) {
+      const ownerPhone = '+263775635191';
+      const clientPhone = '+263771112222';
+      document.getElementById('tabOwner').classList.toggle('active', role === 'owner');
+      document.getElementById('tabClient').classList.toggle('active', role === 'client');
+      phoneInput.value = role === 'owner' ? ownerPhone : clientPhone;
+      renderHistory(phoneInput.value.trim());
+      msgInput.focus();
+    }
+
+    async function sendPayload({ text = '', imageDataUrl = null, fileName = null }) {
+      const phone = phoneInput.value.trim();
+      if (!phone || (!text && !imageDataUrl)) return;
+
+      recordMessage(phone, text || `[Uploaded: ${fileName || 'POP screenshot'}]`, 'sent', imageDataUrl);
       msgInput.value = '';
       sendBtn.disabled = true;
 
@@ -288,33 +361,44 @@
         await fetch('/simulator/send', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ phone, message: text }),
+          body: JSON.stringify({ phone, message: text, imageDataUrl, fileName }),
         });
       } catch (err) {
-        addMessage('Failed to send message: ' + err.message, 'system-msg');
+        recordMessage(phone, 'Failed to send message: ' + err.message, 'system-msg');
       }
 
       sendBtn.disabled = false;
       msgInput.focus();
     }
 
-    sendBtn.addEventListener('click', sendMessage);
+    sendBtn.addEventListener('click', () => sendPayload({ text: msgInput.value.trim() }));
     msgInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') sendMessage();
+      if (e.key === 'Enter') sendPayload({ text: msgInput.value.trim() });
     });
 
-    // SSE — listen for bot responses
+    attachBtn.addEventListener('click', () => popFile.click());
+    popFile.addEventListener('change', () => {
+      const file = popFile.files && popFile.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        sendPayload({
+          text: msgInput.value.trim(),
+          imageDataUrl: reader.result,
+          fileName: file.name,
+        });
+        popFile.value = '';
+      };
+      reader.readAsDataURL(file);
+    });
+
+    // SSE — listen for bot responses for BOTH owner and client so switching tabs shows full thread!
     const evtSource = new EventSource('/simulator/events');
     evtSource.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
-        const phone = phoneInput.value.trim();
-        const targetPhone = `whatsapp:${phone}`;
-
-        // Only show messages addressed to the current phone
-        if (data.to === targetPhone || data.to === phone) {
-          addMessage(data.body, 'received');
-        }
+        const target = String(data.to || '').replace(/^whatsapp:/, '');
+        recordMessage(target, data.body || '', 'received', data.imageDataUrl || null);
       } catch (e) {
         console.error('SSE parse error', e);
       }
@@ -324,6 +408,7 @@
       console.warn('SSE connection lost, will auto-reconnect...');
     };
 
+    renderHistory(phoneInput.value.trim());
     msgInput.focus();
   </script>
 </body>
