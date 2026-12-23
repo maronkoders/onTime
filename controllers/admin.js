@@ -391,9 +391,18 @@ async function handleFirstServiceName(phone, body, session) {
   return sendMessage(phone, `How long does *${name}* take? (in minutes, e.g., "30")\n_Type *BACK* to change the service name_`);
 }
 
+async function generateUniqueBookingCode() {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const code = generateBookingCode(4);
+    const existing = await tenantModel.findByBookingCode(code);
+    if (!existing) return code;
+  }
+  return generateBookingCode(6);
+}
+
 async function completeSalonRegistration(phone, session, servicesToCreate, { finishImmediately = false } = {}) {
   const ctx = session.context;
-  const bookingCode = generateBookingCode();
+  const bookingCode = await generateUniqueBookingCode();
 
   try {
     const existingTenant = await tenantModel.findByPhone(phone);

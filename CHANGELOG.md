@@ -18,6 +18,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.4.3] - 2026-12-23
+
+### Changed
+- Shortened newly generated salon booking codes from 8-character hex to **4-character** human-friendly codes (`utils/helpers.js`, `controllers/admin.js`, `controllers/client.js`) using an unambiguous 32-character alphabet (excluding `0`/`O`/`1`/`I`/`L`, supporting 1,048,576 unique codes) with database uniqueness retry checks. Existing 8-character codes remain valid.
+
+---
+
 ## [1.4.2] - 2026-12-23
 
 ### Fixed
@@ -123,7 +130,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-[Unreleased]: https://github.com/maronkoders/onTime/compare/v1.4.2...feat/baileys
+[Unreleased]: https://github.com/maronkoders/onTime/compare/v1.4.3...feat/baileys
+[1.4.3]: https://github.com/maronkoders/onTime/compare/v1.4.2...v1.4.3
 [1.4.2]: https://github.com/maronkoders/onTime/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/maronkoders/onTime/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/maronkoders/onTime/compare/e8a1815...v1.4.0

@@ -1001,7 +1001,7 @@ async function handleReturningClientMenu(phone, body, session) {
         return startBooking(phone, tenant.booking_code);
       }
     }
-    return sendMessage(phone, 'Please provide a booking code to book an appointment.\nExample: *BOOK ABC123*');
+    return sendMessage(phone, 'Please provide a booking code to book an appointment.\nExample: *BOOK K7M4*');
   }
 
   // Handle booking code input

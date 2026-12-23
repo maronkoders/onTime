@@ -1,7 +1,15 @@
 const crypto = require('crypto');
 
-function generateBookingCode(length = 8) {
-  return crypto.randomBytes(length).toString('hex').substring(0, length).toUpperCase();
+// 32 unambiguous characters (excludes 0/O/1/I/L) -> 32^4 = 1,048,576 unique 4-char codes
+const BOOKING_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateBookingCode(length = 4) {
+  const bytes = crypto.randomBytes(length);
+  let code = '';
+  for (let i = 0; i < length; i++) {
+    code += BOOKING_CODE_ALPHABET[bytes[i] & 31];
+  }
+  return code;
 }
 
 function normalizePhone(phone) {
