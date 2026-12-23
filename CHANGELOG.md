@@ -18,6 +18,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.4.2] - 2026-12-23
+
+### Fixed
+- Fixed inline `<script>` syntax error (`Unexpected token 'const'`) on `/s/<token>` salon setup page caused by an unescaped regex slash inside a template literal (`routes/serviceSetup.js`), restoring `+ Add Another Service`, `Require Booking Deposit` toggle, and `Save All Changes`.
+
+---
+
 ## [1.4.1] - 2026-12-23
 
 ### Changed
@@ -116,7 +123,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-[Unreleased]: https://github.com/maronkoders/onTime/compare/v1.4.1...feat/baileys
+[Unreleased]: https://github.com/maronkoders/onTime/compare/v1.4.2...feat/baileys
+[1.4.2]: https://github.com/maronkoders/onTime/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/maronkoders/onTime/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/maronkoders/onTime/compare/e8a1815...v1.4.0
 [1.3.0]: https://github.com/maronkoders/onTime/compare/7a72909...e8a1815

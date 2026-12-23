@@ -496,7 +496,9 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
       btn.textContent = 'Saving...';
 
       try {
-        const basePath = window.location.pathname.replace(/\/+$/, '');
+        const basePath = window.location.pathname.endsWith('/')
+          ? window.location.pathname.slice(0, -1)
+          : window.location.pathname;
         const res = await fetch(basePath + '/save', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

@@ -1,6 +1,6 @@
 {
   "name": "ontime-salon-booking",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "WhatsApp multi-tenant salon booking system for Harare salons",
   "main": "server.js",
   "engines": {
