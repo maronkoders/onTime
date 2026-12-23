@@ -1,11 +1,21 @@
 const db = require('../config/db');
 
-async function create({ tenantId, clientName, clientPhone, serviceId, startTime, endTime }) {
+async function create({
+  tenantId,
+  clientName,
+  clientPhone,
+  serviceId,
+  startTime,
+  endTime,
+  status = 'confirmed',
+  depositAmount = 0,
+  paymentExpiresAt = null,
+}) {
   const result = await db.query(
-    `INSERT INTO appointments (tenant_id, client_name, client_phone, service_id, start_time, end_time)
-     VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO appointments (tenant_id, client_name, client_phone, service_id, start_time, end_time, status, deposit_amount, payment_expires_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      RETURNING *`,
-    [tenantId, clientName, clientPhone, serviceId, startTime, endTime]
+    [tenantId, clientName, clientPhone, serviceId, startTime, endTime, status, depositAmount, paymentExpiresAt]
   );
   return result.rows[0];
 }
@@ -13,7 +23,7 @@ async function create({ tenantId, clientName, clientPhone, serviceId, startTime,
 async function findById(id) {
   const result = await db.query(
     `SELECT a.*, s.name as service_name, s.duration_minutes, s.price,
-            t.name as salon_name
+            t.name as salon_name, t.location as salon_location, t.owner_phone as salon_owner_phone
      FROM appointments a
      LEFT JOIN services s ON a.service_id = s.id
      LEFT JOIN tenants t ON a.tenant_id = t.id
@@ -71,7 +81,7 @@ async function findAllByTenant(tenantId) {
 }
 
 async function findByClientPhone(clientPhone) {
-  // Get ALL confirmed appointments for client (no 7-day limit)
+  // Get ALL active upcoming appointments for client (confirmed, pending_approval, or unexpired pending_payment)
   const result = await db.query(
     `SELECT a.*, s.name as service_name, s.duration_minutes, s.price,
             t.name as salon_name
@@ -80,7 +90,10 @@ async function findByClientPhone(clientPhone) {
      LEFT JOIN tenants t ON a.tenant_id = t.id
      WHERE a.client_phone = $1
        AND a.start_time >= NOW()
-       AND a.status = 'confirmed'
+       AND (
+         a.status IN ('confirmed', 'pending_approval')
+         OR (a.status = 'pending_payment' AND (a.payment_expires_at IS NULL OR a.payment_expires_at > NOW()))
+       )
      ORDER BY a.start_time`,
     [clientPhone]
   );
@@ -105,8 +118,10 @@ async function findAllByClientPhone(clientPhone) {
 
 async function cancel(id, tenantId) {
   const result = await db.query(
-    `UPDATE appointments SET status = 'cancelled'
-     WHERE id = $1 AND tenant_id = $2 AND status = 'confirmed'
+    `UPDATE appointments
+     SET status = 'cancelled', payment_expires_at = NULL, updated_at = NOW()
+     WHERE id = $1 AND tenant_id = $2
+       AND status IN ('confirmed', 'pending_payment', 'pending_approval')
      RETURNING *`,
     [id, tenantId]
   );
@@ -115,8 +130,10 @@ async function cancel(id, tenantId) {
 
 async function cancelByClient(id, clientPhone) {
   const result = await db.query(
-    `UPDATE appointments SET status = 'cancelled'
-     WHERE id = $1 AND client_phone = $2 AND status = 'confirmed'
+    `UPDATE appointments
+     SET status = 'cancelled', payment_expires_at = NULL, updated_at = NOW()
+     WHERE id = $1 AND client_phone = $2
+       AND status IN ('confirmed', 'pending_payment', 'pending_approval')
      RETURNING *`,
     [id, clientPhone]
   );
@@ -124,8 +141,7 @@ async function cancelByClient(id, clientPhone) {
 }
 
 async function getConfirmedForTenantOnDate(tenantId, dateStr) {
-  // For scheduler - get confirmed appointments for a specific date
-  // dateStr should correspond to UTC range for that Harare date
+  // For scheduler - block confirmed, pending_approval, and active (unexpired) pending_payment slots
   const startOfDay = `${dateStr}T00:00:00Z`;
   const endOfDay = `${dateStr}T23:59:59Z`;
   const result = await db.query(
@@ -133,7 +149,10 @@ async function getConfirmedForTenantOnDate(tenantId, dateStr) {
      WHERE tenant_id = $1
        AND start_time >= $2
        AND start_time <= $3
-       AND status = 'confirmed'
+       AND (
+         status IN ('confirmed', 'pending_approval')
+         OR (status = 'pending_payment' AND (payment_expires_at IS NULL OR payment_expires_at > NOW()))
+       )
      ORDER BY start_time`,
     [tenantId, startOfDay, endOfDay]
   );
@@ -198,6 +217,133 @@ async function findConfirmedAppointmentsForDate(dateStr) {
   return result.rows;
 }
 
+async function findPendingPaymentByClientPhone(clientPhone) {
+  const result = await db.query(
+    `SELECT a.*, s.name as service_name, s.duration_minutes, s.price,
+            t.name as salon_name, t.location as salon_location, t.owner_phone as salon_owner_phone,
+            t.booking_code, t.deposit_hold_minutes
+     FROM appointments a
+     LEFT JOIN services s ON a.service_id = s.id
+     LEFT JOIN tenants t ON a.tenant_id = t.id
+     WHERE a.client_phone = $1
+       AND a.status = 'pending_payment'
+       AND (a.payment_expires_at IS NULL OR a.payment_expires_at > NOW())
+     ORDER BY a.created_at DESC
+     LIMIT 1`,
+    [clientPhone]
+  );
+  return result.rows[0] || null;
+}
+
+async function findActiveBookingByClientPhone(clientPhone) {
+  const result = await db.query(
+    `SELECT a.*, s.name as service_name, s.duration_minutes, s.price,
+            t.name as salon_name, t.booking_code
+     FROM appointments a
+     LEFT JOIN services s ON a.service_id = s.id
+     LEFT JOIN tenants t ON a.tenant_id = t.id
+     WHERE a.client_phone = $1
+       AND a.start_time >= NOW()
+       AND (
+         a.status IN ('confirmed', 'pending_approval')
+         OR (a.status = 'pending_payment' AND (a.payment_expires_at IS NULL OR a.payment_expires_at > NOW()))
+       )
+     ORDER BY a.start_time ASC
+     LIMIT 1`,
+    [clientPhone]
+  );
+  return result.rows[0] || null;
+}
+
+async function submitProofOfPayment(appointmentId, clientPhone, popReference) {
+  const result = await db.query(
+    `UPDATE appointments
+     SET status = 'pending_approval',
+         pop_reference = $3,
+         pop_submitted_at = NOW(),
+         payment_expires_at = NULL,
+         updated_at = NOW()
+     WHERE id = $1
+       AND client_phone = $2
+       AND status = 'pending_payment'
+       AND (payment_expires_at IS NULL OR payment_expires_at > NOW())
+     RETURNING *`,
+    [appointmentId, clientPhone, popReference]
+  );
+  return result.rows[0] || null;
+}
+
+async function approvePayment(appointmentId, tenantId) {
+  const result = await db.query(
+    `UPDATE appointments
+     SET status = 'confirmed',
+         payment_verified_at = NOW(),
+         payment_expires_at = NULL,
+         updated_at = NOW()
+     WHERE id = $1
+       AND tenant_id = $2
+       AND status IN ('pending_approval', 'pending_payment')
+     RETURNING *`,
+    [appointmentId, tenantId]
+  );
+  return result.rows[0] || null;
+}
+
+async function rejectPayment(appointmentId, tenantId, reason = null) {
+  const result = await db.query(
+    `UPDATE appointments
+     SET status = 'cancelled',
+         rejection_reason = $3,
+         payment_expires_at = NULL,
+         updated_at = NOW()
+     WHERE id = $1
+       AND tenant_id = $2
+       AND status IN ('pending_approval', 'pending_payment')
+     RETURNING *`,
+    [appointmentId, tenantId, reason]
+  );
+  return result.rows[0] || null;
+}
+
+async function findPendingForTenant(tenantId) {
+  const result = await db.query(
+    `SELECT a.*, s.name as service_name, s.duration_minutes, s.price
+     FROM appointments a
+     LEFT JOIN services s ON a.service_id = s.id
+     WHERE a.tenant_id = $1
+       AND (
+         a.status = 'pending_approval'
+         OR (a.status = 'pending_payment' AND (a.payment_expires_at IS NULL OR a.payment_expires_at > NOW()))
+       )
+     ORDER BY CASE WHEN a.status = 'pending_approval' THEN 0 ELSE 1 END, a.created_at ASC`,
+    [tenantId]
+  );
+  return result.rows;
+}
+
+async function expireStalePendingPayments() {
+  const result = await db.query(
+    `UPDATE appointments a
+     SET status = 'expired', updated_at = NOW()
+     FROM tenants t, services s
+     WHERE a.tenant_id = t.id
+       AND a.service_id = s.id
+       AND a.status = 'pending_payment'
+       AND a.payment_expires_at IS NOT NULL
+       AND a.payment_expires_at <= NOW()
+     RETURNING a.*, t.name as salon_name, t.booking_code, s.name as service_name`
+  );
+  return result.rows;
+}
+
+async function countActivePendingPayments() {
+  const result = await db.query(
+    `SELECT COUNT(*)::int AS cnt FROM appointments
+     WHERE status = 'pending_payment' AND payment_expires_at IS NOT NULL`
+  );
+  return result.rows[0]?.cnt || 0;
+}
+
 module.exports = {
   create,
   findById,
@@ -208,6 +354,14 @@ module.exports = {
   findByClientPhone,
   findAllByClientPhone,
   findUpcomingByClientPhone,
+  findActiveBookingByClientPhone,
+  findPendingPaymentByClientPhone,
+  findPendingForTenant,
+  submitProofOfPayment,
+  approvePayment,
+  rejectPayment,
+  expireStalePendingPayments,
+  countActivePendingPayments,
   reschedule,
   cancel,
   cancelByClient,

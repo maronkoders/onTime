@@ -31,25 +31,56 @@ function extractPhoneFromJid(rawId) {
 // Map normalized phone (+263...) -> original JID (@s.whatsapp.net or @lid) for accurate replies
 const pendingReplies = new Map();
 
+const MAX_MEDIA_BYTES = 10 * 1024 * 1024; // 10 MB safety cap
+
+function unwrapMessage(message) {
+  if (!message) return null;
+  if (message.ephemeralMessage?.message) return unwrapMessage(message.ephemeralMessage.message);
+  if (message.viewOnceMessage?.message) return unwrapMessage(message.viewOnceMessage.message);
+  if (message.viewOnceMessageV2?.message) return unwrapMessage(message.viewOnceMessageV2.message);
+  return message;
+}
+
 function extractTextFromMessage(message) {
-  if (!message) return '';
-  if (message.conversation) return message.conversation;
-  if (message.extendedTextMessage?.text) return message.extendedTextMessage.text;
-  if (message.imageMessage?.caption) return message.imageMessage.caption;
-  if (message.videoMessage?.caption) return message.videoMessage.caption;
-  if (message.buttonsResponseMessage?.selectedDisplayText) {
-    return message.buttonsResponseMessage.selectedDisplayText;
+  const inner = unwrapMessage(message);
+  if (!inner) return '';
+  if (inner.conversation) return inner.conversation;
+  if (inner.extendedTextMessage?.text) return inner.extendedTextMessage.text;
+  if (inner.imageMessage?.caption) return inner.imageMessage.caption;
+  if (inner.videoMessage?.caption) return inner.videoMessage.caption;
+  if (inner.documentMessage?.caption) return inner.documentMessage.caption;
+  if (inner.buttonsResponseMessage?.selectedDisplayText) {
+    return inner.buttonsResponseMessage.selectedDisplayText;
   }
-  if (message.listResponseMessage?.title) {
-    return message.listResponseMessage.title;
-  }
-  if (message.ephemeralMessage?.message) {
-    return extractTextFromMessage(message.ephemeralMessage.message);
-  }
-  if (message.viewOnceMessage?.message) {
-    return extractTextFromMessage(message.viewOnceMessage.message);
+  if (inner.listResponseMessage?.title) {
+    return inner.listResponseMessage.title;
   }
   return '';
+}
+
+function extractMediaMeta(message) {
+  const inner = unwrapMessage(message);
+  if (!inner) return null;
+  if (inner.imageMessage) {
+    return {
+      type: 'image',
+      mimetype: inner.imageMessage.mimetype || 'image/jpeg',
+      fileLength: Number(inner.imageMessage.fileLength || 0),
+      fileName: 'proof_of_payment.jpg',
+    };
+  }
+  if (inner.documentMessage) {
+    const mime = inner.documentMessage.mimetype || 'application/octet-stream';
+    if (mime.startsWith('image/') || mime === 'application/pdf') {
+      return {
+        type: mime.startsWith('image/') ? 'image' : 'document',
+        mimetype: mime,
+        fileLength: Number(inner.documentMessage.fileLength || 0),
+        fileName: inner.documentMessage.fileName || 'proof_of_payment.pdf',
+      };
+    }
+  }
+  return null;
 }
 
 async function connectSocket() {
@@ -59,7 +90,7 @@ async function connectSocket() {
   try {
     const baileys = await import('@whiskeysockets/baileys');
     const makeWASocket = baileys.makeWASocket || baileys.default;
-    const { DisconnectReason, fetchLatestBaileysVersion, Browsers } = baileys;
+    const { DisconnectReason, fetchLatestBaileysVersion, Browsers, downloadMediaMessage } = baileys;
 
     let version;
     try {
@@ -172,7 +203,8 @@ async function connectSocket() {
           }
 
           const body = extractTextFromMessage(msg.message).trim();
-          if (!body) continue;
+          const mediaMeta = extractMediaMeta(msg.message);
+          if (!body && !mediaMeta) continue;
 
           // Prefer phone JID (remoteJidAlt when remoteJid is @lid in Baileys v7)
           const phoneSourceJid =
@@ -183,16 +215,42 @@ async function connectSocket() {
           const phone = normalizePhone(phoneSourceJid);
           pendingReplies.set(phone, remoteJid);
 
-          logger.info(`Baileys incoming message from ${phone} (jid: ${remoteJid}): ${body}`);
+          let media = null;
+          if (mediaMeta) {
+            if (mediaMeta.fileLength > MAX_MEDIA_BYTES) {
+              logger.warn(`Skipping oversized media from ${phone}: ${mediaMeta.fileLength} bytes`);
+              media = { ...mediaMeta, buffer: null, oversized: true, caption: body };
+            } else {
+              try {
+                const buffer = await downloadMediaMessage(
+                  msg,
+                  'buffer',
+                  {},
+                  {
+                    logger: pino({ level: 'silent' }),
+                    reuploadRequest: newSock.updateMediaMessage,
+                  }
+                );
+                media = { ...mediaMeta, buffer, caption: body };
+              } catch (dlErr) {
+                logger.error(`Failed downloading Baileys media from ${phone}: ${dlErr.message}`);
+                media = { ...mediaMeta, buffer: null, downloadError: true, caption: body };
+              }
+            }
+          }
+
+          logger.info(
+            `Baileys incoming ${media ? `[${media.type}] ` : ''}message from ${phone} (jid: ${remoteJid}): ${body || '[media]'}`
+          );
 
           messageEmitter.emit('incoming', {
             from: phone,
-            body,
+            body: body || (media ? `[${media.type} attached]` : ''),
             timestamp: new Date().toISOString(),
           });
 
           if (messageHandler) {
-            await messageHandler(phone, body);
+            await messageHandler(phone, body, media);
           }
         } catch (err) {
           logger.error(`Error handling Baileys message: ${err.message}`, { stack: err.stack });
@@ -225,6 +283,13 @@ function initialize(onMessageReceived) {
   connectSocket();
 }
 
+function resolveTargetJid(toFormatted) {
+  const storedJid = pendingReplies.get(toFormatted);
+  if (storedJid) return storedJid;
+  if (toFormatted.includes('@')) return toFormatted;
+  return `${toFormatted.replace(/[^\d]/g, '')}@s.whatsapp.net`;
+}
+
 async function sendMessage(to, body) {
   const toFormatted = to.startsWith('whatsapp:') ? to.replace('whatsapp:', '') : to;
 
@@ -241,22 +306,71 @@ async function sendMessage(to, body) {
   }
 
   try {
-    const storedJid = pendingReplies.get(toFormatted);
-    let jid;
-    if (storedJid) {
-      jid = storedJid;
-    } else if (toFormatted.includes('@')) {
-      jid = toFormatted;
-    } else {
-      jid = `${toFormatted.replace(/[^\d]/g, '')}@s.whatsapp.net`;
-    }
-
+    const jid = resolveTargetJid(toFormatted);
     const result = await sock.sendMessage(jid, { text: body });
     logger.info(`Baileys message sent to ${toFormatted} (jid: ${jid})`);
     return result;
   } catch (err) {
     logger.error(`Failed to send Baileys message to ${toFormatted}: ${err.message}`);
     throw err;
+  }
+}
+
+async function sendImage(to, buffer, caption = '', mimetype = 'image/jpeg') {
+  const toFormatted = to.startsWith('whatsapp:') ? to.replace('whatsapp:', '') : to;
+
+  messageEmitter.emit('outgoing', {
+    to: toFormatted,
+    body: caption ? `[Image] ${caption}` : '[Image]',
+    timestamp: new Date().toISOString(),
+  });
+
+  if (!sock || !isReady) {
+    logger.warn(`[BAILEYS NOT READY] Image to ${toFormatted}: ${caption}`);
+    return null;
+  }
+
+  if (!buffer) {
+    return sendMessage(to, caption);
+  }
+
+  try {
+    const jid = resolveTargetJid(toFormatted);
+    const result = await sock.sendMessage(jid, { image: buffer, caption, mimetype });
+    logger.info(`Baileys image sent to ${toFormatted} (jid: ${jid})`);
+    return result;
+  } catch (err) {
+    logger.error(`Failed to send Baileys image to ${toFormatted}: ${err.message}`);
+    return sendMessage(to, caption);
+  }
+}
+
+async function sendDocument(to, buffer, fileName = 'proof_of_payment.pdf', caption = '', mimetype = 'application/pdf') {
+  const toFormatted = to.startsWith('whatsapp:') ? to.replace('whatsapp:', '') : to;
+
+  messageEmitter.emit('outgoing', {
+    to: toFormatted,
+    body: caption ? `[Document: ${fileName}] ${caption}` : `[Document: ${fileName}]`,
+    timestamp: new Date().toISOString(),
+  });
+
+  if (!sock || !isReady) {
+    logger.warn(`[BAILEYS NOT READY] Document to ${toFormatted}: ${fileName}`);
+    return null;
+  }
+
+  if (!buffer) {
+    return sendMessage(to, caption);
+  }
+
+  try {
+    const jid = resolveTargetJid(toFormatted);
+    const result = await sock.sendMessage(jid, { document: buffer, fileName, caption, mimetype });
+    logger.info(`Baileys document sent to ${toFormatted} (jid: ${jid})`);
+    return result;
+  } catch (err) {
+    logger.error(`Failed to send Baileys document to ${toFormatted}: ${err.message}`);
+    return sendMessage(to, caption);
   }
 }
 
@@ -299,6 +413,8 @@ async function destroy({ clearAuth = false } = {}) {
 module.exports = {
   initialize,
   sendMessage,
+  sendImage,
+  sendDocument,
   getStatus,
   getLatestQr,
   getConnectedPhone,

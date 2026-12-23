@@ -37,6 +37,7 @@ const COMMAND_MAP = {
   10: 'pdf',
   11: 'edit service',
   12: 'import',
+  13: 'pending',
 };
 
 function buildShareableBookingCard(tenant, bookingLink) {
@@ -215,8 +216,22 @@ async function handleAdminMessage(phone, body, session, tenant) {
     return startEditService(phone, tenant, arg);
   }
 
-  if (lowerBody === 'import' || lowerBody === 'bulk' || lowerBody === 'bulk add' || lowerBody === '12') {
+  if (lowerBody === 'import' || lowerBody === 'bulk' || lowerBody === 'bulk add' || lowerBody === 'deposit' || lowerBody === '12') {
     return sendWebServiceEditorLink(phone, tenant);
+  }
+
+  if (lowerBody === 'pending' || lowerBody === '13') {
+    return listPendingApprovals(phone, tenant);
+  }
+
+  if (lowerBody === 'approve' || lowerBody.startsWith('approve ')) {
+    const arg = lowerBody === 'approve' ? '' : body.substring('approve'.length).trim();
+    return handleApprovePayment(phone, tenant, arg);
+  }
+
+  if (lowerBody === 'reject' || lowerBody.startsWith('reject ')) {
+    const arg = lowerBody === 'reject' ? '' : body.substring('reject'.length).trim();
+    return handleRejectPayment(phone, tenant, arg);
   }
 
   // Unknown command - show help menu
@@ -908,12 +923,16 @@ async function showHelp(phone, tenant) {
 ` +
     `1️⃣1️⃣ *EDIT SERVICE* - Edit a service
 ` +
-    `1️⃣2️⃣ *IMPORT* - Add/edit services via web form
+    `1️⃣2️⃣ *IMPORT* - Services & booking deposit settings (web form)
+` +
+    `1️⃣3️⃣ *PENDING* - Review pending deposit payments
 
 ` +
     `*Examples:*
 ` +
     `Type *6 monday 08:00-18:00* to set hours
+` +
+    `Type *APPROVE 42* or *REJECT 42* to verify deposit POP
 ` +
     `Type *8* to cancel appointment #42
 
@@ -1422,7 +1441,7 @@ async function handleEditServiceMultiPrice(phone, body, session, tenant) {
   }
 }
 
-// --- 1-Tap Mobile Web Service Editor ---
+// --- 1-Tap Mobile Web Salon Setup Editor (Services + Booking Deposit Settings) ---
 
 async function sendWebServiceEditorLink(phone, tenant) {
   const setupLink = generateServiceSetupLink(tenant.id);
@@ -1430,10 +1449,160 @@ async function sendWebServiceEditorLink(phone, tenant) {
 
   return sendMessage(
     phone,
-    `🌐 *Add / Edit Services — ${tenant.name}*\n\n` +
-    `Tap the link below to add or edit all your services, prices, and durations on one simple form:\n\n` +
+    `🌐 *Salon Setup — ${tenant.name}*\n\n` +
+    `Tap the link below to add or edit your services, prices, durations, and *booking deposit settings* on one simple form:\n\n` +
     `${setupLink}\n\n` +
     `_(Link valid for 24 hours. Type *HELP* or *9* anytime for the main menu.)_`
+  );
+}
+
+// --- Booking Deposit & Proof of Payment Verification ---
+
+async function listPendingApprovals(phone, tenant) {
+  const pending = await appointmentModel.findPendingForTenant(tenant.id);
+  if (pending.length === 0) {
+    return sendMessage(
+      phone,
+      `✅ No pending deposit payments right now.\n\n` +
+      `To turn booking deposits ON/OFF or change your deposit amount, type *12* to open your setup form.`
+    );
+  }
+
+  const lines = pending.map((a, i) => {
+    const hTime = toHarareTime(a.start_time);
+    const dateStr = hTime.toISOString().split('T')[0];
+    const timeStr = formatTime(hTime);
+    const statusLabel = a.status === 'pending_approval' ? '🔍 POP Received (Needs Review)' : '⏳ Awaiting Client POP';
+    const refLine = a.pop_reference ? `\n   📝 POP: ${a.pop_reference.substring(0, 100)}` : '';
+    return (
+      `${i + 1}. *#${a.id}* — ${a.client_name} (${a.service_name || 'Service'})\n` +
+      `   📅 ${formatDateLong(dateStr)} at ${timeStr} | 💰 ${formatCurrency(a.deposit_amount || 0)}\n` +
+      `   ${statusLabel}${refLine}`
+    );
+  });
+
+  return sendMessage(
+    phone,
+    `💸 *Pending Deposit Bookings (${pending.length})*\n\n` +
+    `${lines.join('\n\n')}\n\n` +
+    `✅ Type *APPROVE <id>* to confirm a booking\n` +
+    `❌ Type *REJECT <id> [reason]* to decline & release the slot`
+  );
+}
+
+async function resolvePendingIdForOwner(tenantId, rawIdArg) {
+  const idStr = (rawIdArg || '').trim().replace(/^#/, '');
+  if (idStr) {
+    const parsed = parseInt(idStr, 10);
+    return isNaN(parsed) ? { error: 'invalid_id' } : { id: parsed };
+  }
+  const pending = await appointmentModel.findPendingForTenant(tenantId);
+  const awaitingReview = pending.filter((a) => a.status === 'pending_approval');
+  if (awaitingReview.length === 1) {
+    return { id: awaitingReview[0].id };
+  }
+  if (pending.length === 1) {
+    return { id: pending[0].id };
+  }
+  return { error: pending.length === 0 ? 'none' : 'ambiguous', count: pending.length };
+}
+
+async function handleApprovePayment(phone, tenant, idArg) {
+  const resolved = await resolvePendingIdForOwner(tenant.id, idArg);
+  if (resolved.error === 'none') {
+    return sendMessage(phone, '✅ There are no pending deposit bookings to approve right now.');
+  }
+  if (resolved.error === 'ambiguous') {
+    return sendMessage(phone, `You have ${resolved.count} pending bookings. Type *13* (PENDING) to see IDs, then reply *APPROVE <id>*.`);
+  }
+  if (resolved.error === 'invalid_id') {
+    return sendMessage(phone, '❌ Please enter a valid booking ID. Example: *APPROVE 42*');
+  }
+
+  const approved = await appointmentModel.approvePayment(resolved.id, tenant.id);
+  if (!approved) {
+    return sendMessage(phone, `❌ Pending booking *#${resolved.id}* not found or already processed. Type *13* to see pending bookings.`);
+  }
+
+  const full = await appointmentModel.findById(approved.id);
+  const hTime = toHarareTime(approved.start_time);
+  const dateStr = hTime.toISOString().split('T')[0];
+  const timeStr = formatTime(hTime);
+  const serviceName = full?.service_name || 'Service';
+  const locationLine = tenant.location ? `📍 ${tenant.location}\n` : '';
+
+  // Notify client immediately that their booking is now confirmed
+  sendMessage(
+    approved.client_phone,
+    `✅ *Booking Confirmed!*\n\n` +
+    `Your deposit has been verified by *${tenant.name}*! 💕\n\n` +
+    `💇 *Service:* ${serviceName}\n` +
+    `📅 *Date:* ${formatDateLong(dateStr)}\n` +
+    `🕐 *Time:* ${timeStr}\n` +
+    locationLine +
+    `🆔 *Appointment:* #${approved.id}\n\n` +
+    `We look forward to seeing you! Type *MY APPOINTMENT* anytime to view details or *RESCHEDULE* if needed. 🎉`
+  ).catch((err) => logger.error(`Failed notifying client of payment approval #${approved.id}: ${err.message}`));
+
+  return sendMessage(
+    phone,
+    `✅ *Booking #${approved.id} Confirmed!*\n\n` +
+    `👤 Client: *${approved.client_name}*\n` +
+    `💇 Service: *${serviceName}*\n` +
+    `📅 ${formatDateLong(dateStr)} at ${timeStr}\n` +
+    `💰 Deposit Verified: ${formatCurrency(approved.deposit_amount || 0)}\n\n` +
+    `We've sent a confirmation message to the client and added this booking to your schedule.`
+  );
+}
+
+async function handleRejectPayment(phone, tenant, rawArg) {
+  const parts = (rawArg || '').trim().split(/\s+/).filter(Boolean);
+  let idPart = '';
+  let reason = '';
+
+  if (parts.length > 0 && /^#?\d+$/.test(parts[0])) {
+    idPart = parts[0];
+    reason = parts.slice(1).join(' ').trim();
+  } else {
+    reason = parts.join(' ').trim();
+  }
+
+  const resolved = await resolvePendingIdForOwner(tenant.id, idPart);
+  if (resolved.error === 'none') {
+    return sendMessage(phone, '✅ There are no pending deposit bookings to reject right now.');
+  }
+  if (resolved.error === 'ambiguous') {
+    return sendMessage(phone, `You have ${resolved.count} pending bookings. Type *13* (PENDING) to see IDs, then reply *REJECT <id> [reason]*.`);
+  }
+  if (resolved.error === 'invalid_id') {
+    return sendMessage(phone, '❌ Please enter a valid booking ID. Example: *REJECT 42* or *REJECT 42 Payment not received*');
+  }
+
+  const rejected = await appointmentModel.rejectPayment(resolved.id, tenant.id, reason || null);
+  if (!rejected) {
+    return sendMessage(phone, `❌ Pending booking *#${resolved.id}* not found or already processed. Type *13* to see pending bookings.`);
+  }
+
+  const full = await appointmentModel.findById(rejected.id);
+  const hTime = toHarareTime(rejected.start_time);
+  const dateStr = hTime.toISOString().split('T')[0];
+  const timeStr = formatTime(hTime);
+  const serviceName = full?.service_name || 'Service';
+  const reasonLine = reason ? `\n📝 *Reason:* ${reason}\n` : '\n';
+
+  // Notify client clearly
+  sendMessage(
+    rejected.client_phone,
+    `❌ *Booking Not Confirmed (#${rejected.id})*\n\n` +
+    `*${tenant.name}* could not verify your deposit for *${serviceName}* on *${formatDateLong(dateStr)}* at *${timeStr}*.` +
+    reasonLine +
+    `\nThe reserved slot has been released. If you believe this is a mistake, please contact *${tenant.name}* directly or re-book with valid Proof of Payment.`
+  ).catch((err) => logger.error(`Failed notifying client of payment rejection #${rejected.id}: ${err.message}`));
+
+  return sendMessage(
+    phone,
+    `❌ *Booking #${rejected.id} Declined*\n\n` +
+    `The client (*${rejected.client_name}*) has been notified and the time slot is now open for other bookings.`
   );
 }
 

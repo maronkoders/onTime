@@ -139,6 +139,63 @@ async function activateSubscription(tenantId, days) {
   return result.rows[0];
 }
 
+const DEFAULT_DEPOSIT_POLICY =
+  '• Appointments are only confirmed after deposit is received\n' +
+  '• Deposits are non-refundable\n' +
+  '• Late arrivals may result in cancellation or rescheduling';
+
+function calculateRequiredDeposit(tenant, servicePrice) {
+  if (!tenant || !tenant.deposit_required) return 0;
+  const raw = parseFloat(tenant.deposit_amount);
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  if (tenant.deposit_type === 'percent') {
+    const pct = Math.min(100, Math.max(1, raw));
+    return Math.round(((Number(servicePrice || 0) * pct) / 100) * 100) / 100;
+  }
+  return Math.round(raw * 100) / 100;
+}
+
+async function updateDepositSettings(tenantId, {
+  depositRequired,
+  depositType = 'fixed',
+  depositAmount = 0,
+  paymentMethod = null,
+  paymentNumber = null,
+  paymentAccountName = null,
+  depositPolicy = null,
+  depositHoldMinutes = 60,
+}) {
+  const safeType = depositType === 'percent' ? 'percent' : 'fixed';
+  const safeAmount = Math.max(0, Number(depositAmount) || 0);
+  const safeHold = Math.max(15, Math.min(1440, Math.round(Number(depositHoldMinutes) || 60)));
+
+  const result = await db.query(
+    `UPDATE tenants
+     SET deposit_required = $1,
+         deposit_type = $2,
+         deposit_amount = $3,
+         payment_method = $4,
+         payment_number = $5,
+         payment_account_name = $6,
+         deposit_policy = $7,
+         deposit_hold_minutes = $8
+     WHERE id = $9
+     RETURNING *`,
+    [
+      !!depositRequired,
+      safeType,
+      safeAmount,
+      paymentMethod ? String(paymentMethod).trim() : null,
+      paymentNumber ? String(paymentNumber).trim() : null,
+      paymentAccountName ? String(paymentAccountName).trim() : null,
+      depositPolicy ? String(depositPolicy).trim() : null,
+      safeHold,
+      tenantId,
+    ]
+  );
+  return result.rows[0] || null;
+}
+
 async function updateCustomerRemindersSetting(tenantId, enabled) {
   const result = await db.query(
     'UPDATE tenants SET send_customer_reminders = $1 WHERE id = $2 RETURNING *',
@@ -148,6 +205,7 @@ async function updateCustomerRemindersSetting(tenantId, enabled) {
 }
 
 module.exports = {
+  DEFAULT_DEPOSIT_POLICY,
   findByPhone,
   findByBookingCode,
   findById,
@@ -162,4 +220,6 @@ module.exports = {
   extendTrial,
   activateSubscription,
   updateCustomerRemindersSetting,
+  calculateRequiredDeposit,
+  updateDepositSettings,
 };

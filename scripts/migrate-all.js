@@ -69,6 +69,11 @@ const migrations = [
     name: 'Persistent PostgreSQL Sessions',
     file: 'migration_sessions.sql',
     description: 'Creates user_sessions and admin_sessions tables in PostgreSQL'
+  },
+  {
+    name: 'Booking Deposits & POP Verification',
+    file: 'migration_booking_deposits.sql',
+    description: 'Adds per-salon deposit settings and appointment POP verification columns'
   }
 ];
 

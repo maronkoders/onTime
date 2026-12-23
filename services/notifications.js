@@ -129,4 +129,68 @@ async function sendClientReminders() {
   }
 }
 
-module.exports = { startDailyNotifications, sendDailySchedules, sendClientReminders };
+// Track whether any pending_payment holds exist in memory so Neon Postgres can sleep when idle
+let hasPendingPaymentHolds = false;
+
+function trackPendingPaymentHold() {
+  hasPendingPaymentHolds = true;
+}
+
+async function processExpiredPendingPayments() {
+  try {
+    const expired = await appointmentModel.expireStalePendingPayments();
+    for (const appt of expired) {
+      try {
+        const hTime = toHarareTime(appt.start_time);
+        const dateStr = hTime.toISOString().split('T')[0];
+        const timeStr = formatTime(hTime);
+        await sendMessage(
+          appt.client_phone,
+          `⏳ *Booking Hold Expired*\n\n` +
+          `Hi *${appt.client_name}*, your reservation for *${appt.service_name}* at *${appt.salon_name}* on *${formatDateLong(dateStr)}* at *${timeStr}* has expired because Proof of Payment was not received in time.\n\n` +
+          `The time slot has been released. If you'd still like to book, simply tap the salon's booking link to choose a new slot! 💕`
+        );
+        logger.info(`Expired unpaid booking hold #${appt.id} for ${appt.client_phone}`);
+      } catch (notifyErr) {
+        logger.error(`Failed notifying client of expired hold #${appt.id}: ${notifyErr.message}`);
+      }
+    }
+
+    const remaining = await appointmentModel.countActivePendingPayments();
+    hasPendingPaymentHolds = remaining > 0;
+  } catch (err) {
+    logger.error(`Pending payment expiry sweep failed: ${err.message}`);
+  }
+}
+
+function startPendingPaymentExpiryJob() {
+  // Check once shortly after boot to catch any holds created before a restart
+  setTimeout(async () => {
+    try {
+      const count = await appointmentModel.countActivePendingPayments();
+      hasPendingPaymentHolds = count > 0;
+      if (hasPendingPaymentHolds) {
+        await processExpiredPendingPayments();
+      }
+    } catch (err) {
+      logger.warn(`Initial pending-payment check skipped: ${err.message}`);
+    }
+  }, 10000).unref();
+
+  // Check every 5 minutes, querying DB ONLY if pending holds are active
+  cron.schedule('*/5 * * * *', async () => {
+    if (!hasPendingPaymentHolds) return;
+    await processExpiredPendingPayments();
+  });
+
+  logger.info('Pending payment expiry monitor started (idle-DB friendly)');
+}
+
+module.exports = {
+  startDailyNotifications,
+  startPendingPaymentExpiryJob,
+  trackPendingPaymentHold,
+  processExpiredPendingPayments,
+  sendDailySchedules,
+  sendClientReminders,
+};

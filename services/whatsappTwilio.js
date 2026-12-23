@@ -37,4 +37,12 @@ async function sendMessage(to, body) {
   }
 }
 
-module.exports = { sendMessage };
+async function sendImage(to, buffer, caption = '') {
+  return sendMessage(to, caption || '[Proof of Payment image received]');
+}
+
+async function sendDocument(to, buffer, fileName = 'proof_of_payment.pdf', caption = '') {
+  return sendMessage(to, caption || `[Proof of Payment document: ${fileName}]`);
+}
+
+module.exports = { sendMessage, sendImage, sendDocument };

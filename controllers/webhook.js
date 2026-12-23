@@ -29,8 +29,9 @@ async function handleIncoming(req, res) {
   }
 }
 
-async function routeMessage(phone, body) {
-  const lowerBody = body.toLowerCase().trim();
+async function routeMessage(phone, body = '', media = null) {
+  const safeBody = (body || '').trim();
+  const lowerBody = safeBody.toLowerCase();
 
   // Get existing session
   let session = await sessionService.getSession(phone);
@@ -57,9 +58,18 @@ async function routeMessage(phone, body) {
 
   // --- Handle "book <CODE>" command ---
   if (lowerBody.startsWith('book ')) {
-    const code = body.substring(5).trim();
+    const code = safeBody.substring(5).trim();
     if (code) {
       return clientController.startBooking(phone, code);
+    }
+  }
+
+  // --- Check if client has an active pending_payment booking awaiting Proof of Payment ---
+  // Checked BEFORE session TTL so clients who take >30 min to pay can still upload POP seamlessly
+  if (!tenant && lowerBody !== 'my appointment' && lowerBody !== 'my appointments') {
+    const pendingPaymentAppt = await appointmentModel.findPendingPaymentByClientPhone(phone);
+    if (pendingPaymentAppt) {
+      return clientController.handlePopSubmission(phone, safeBody, media, pendingPaymentAppt);
     }
   }
 
@@ -102,7 +112,7 @@ async function routeMessage(phone, body) {
 
     // Client states (booking flow)
     if (session.role === 'client') {
-      return clientController.handleClientMessage(phone, body, session);
+      return clientController.handleClientMessage(phone, safeBody, session, media);
     }
   }
 
@@ -117,14 +127,14 @@ async function routeMessage(phone, body) {
       tenant_id: tenant.id,
       context: {},
     });
-    return adminController.handleAdminMessage(phone, body, null, tenant);
+    return adminController.handleAdminMessage(phone, safeBody, null, tenant);
   }
 
   // Check if this is a returning client
   const existingClient = await clientModel.findByPhone(phone);
   if (existingClient) {
-    // Check if they have any upcoming appointments
-    const upcomingAppointment = await appointmentModel.findUpcomingByClientPhone(phone);
+    // Check if they have any active/upcoming appointments
+    const upcomingAppointment = await appointmentModel.findActiveBookingByClientPhone(phone);
     const hasUpcoming = !!upcomingAppointment;
     
     // Create session for returning client
@@ -144,7 +154,7 @@ async function routeMessage(phone, body) {
   }
 
   // Default: new client flow
-  return clientController.handleClientMessage(phone, body, session);
+  return clientController.handleClientMessage(phone, safeBody, session, media);
 }
 
 module.exports = { handleIncoming, routeMessage };

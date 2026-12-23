@@ -39,7 +39,7 @@ function renderExpiredPage() {
   <div class="card">
     <div class="icon">⏳</div>
     <h1>Setup Link Expired</h1>
-    <p>For your salon's security, service editor links expire after 24 hours.</p>
+    <p>For your salon's security, setup links expire after 24 hours.</p>
     <div class="pill">Send <b>12</b> or <b>IMPORT</b> to OnTime on WhatsApp for a fresh link</div>
   </div>
 </body>
@@ -56,7 +56,19 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
       }))
     : [{ id: null, name: '', price: '', duration_minutes: 60 }];
 
+  const depositConfig = {
+    depositRequired: Boolean(tenant.deposit_required),
+    depositType: tenant.deposit_type === 'percent' ? 'percent' : 'fixed',
+    depositAmount: tenant.deposit_amount && Number(tenant.deposit_amount) > 0 ? Number(tenant.deposit_amount) : '',
+    paymentMethod: tenant.payment_method || '',
+    paymentNumber: tenant.payment_number || '',
+    paymentAccountName: tenant.payment_account_name || '',
+    depositHoldMinutes: tenant.deposit_hold_minutes || 60,
+    depositPolicy: tenant.deposit_policy || tenantModel.DEFAULT_DEPOSIT_POLICY,
+  };
+
   const initialServicesJson = JSON.stringify(initialServices).replace(/</g, '\\u003c');
+  const depositConfigJson = JSON.stringify(depositConfig).replace(/</g, '\\u003c');
   const shareText = encodeURIComponent(
     `💇 Book your appointment at ${tenant.name}!\n` +
     (tenant.location ? `📍 ${tenant.location}\n\n` : '\n') +
@@ -68,7 +80,7 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-  <title>Services — ${escapeHtml(tenant.name)} | OnTime</title>
+  <title>Setup — ${escapeHtml(tenant.name)} | OnTime</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -93,7 +105,7 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
       background: #fff;
       border-radius: 12px;
       padding: 14px;
-      margin-bottom: 12px;
+      margin-bottom: 14px;
       box-shadow: 0 1px 4px rgba(0,0,0,0.06);
     }
     .card-title {
@@ -104,6 +116,12 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
       display: flex;
       align-items: center;
       justify-content: space-between;
+    }
+    .subhint {
+      font-size: 13px;
+      color: #54656f;
+      line-height: 1.45;
+      margin-bottom: 12px;
     }
     .badge {
       background: #e7f8f0;
@@ -126,11 +144,7 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
       justify-content: space-between;
       margin-bottom: 8px;
     }
-    .service-num {
-      font-size: 12px;
-      font-weight: 700;
-      color: #54656f;
-    }
+    .service-num { font-size: 12px; font-weight: 700; color: #54656f; }
     .del-btn {
       background: #fee2e2;
       color: #b91c1c;
@@ -141,7 +155,7 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
       font-weight: 600;
       cursor: pointer;
     }
-    .field { margin-bottom: 8px; }
+    .field { margin-bottom: 10px; }
     .field:last-child { margin-bottom: 0; }
     .field label {
       display: block;
@@ -150,25 +164,40 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
       margin-bottom: 4px;
       font-weight: 600;
     }
-    .field input {
+    .field input, .field select, .field textarea {
       width: 100%;
       padding: 10px 12px;
       border: 1px solid #d1d7db;
       border-radius: 8px;
       font-size: 15px;
+      font-family: inherit;
       background: #fff;
       color: #111b21;
     }
-    .field input:focus {
+    .field textarea { min-height: 88px; resize: vertical; font-size: 14px; line-height: 1.45; }
+    .field input:focus, .field select:focus, .field textarea:focus {
       outline: none;
       border-color: #008069;
       box-shadow: 0 0 0 2px rgba(0,128,105,0.15);
     }
-    .row-2 {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      margin-bottom: 12px;
+      cursor: pointer;
     }
+    .toggle-row strong { font-size: 14px; display: block; color: #111b21; }
+    .toggle-row span { font-size: 12px; color: #64748b; }
+    .toggle-row input[type="checkbox"] { width: 22px; height: 22px; accent-color: #008069; flex-shrink: 0; }
+    .deposit-fields { display: none; padding-top: 4px; }
+    .deposit-fields.open { display: block; }
     .btn {
       display: inline-flex;
       align-items: center;
@@ -182,19 +211,8 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
       cursor: pointer;
       text-decoration: none;
     }
-    .btn-outline {
-      background: #fff;
-      color: #008069;
-      border: 1.5px solid #008069;
-      width: 100%;
-    }
-    .btn-primary {
-      background: #00a884;
-      color: #fff;
-      width: 100%;
-      padding: 14px;
-      font-size: 16px;
-    }
+    .btn-outline { background: #fff; color: #008069; border: 1.5px solid #008069; width: 100%; }
+    .btn-primary { background: #00a884; color: #fff; width: 100%; padding: 14px; font-size: 16px; }
     .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
     .sticky-bar {
       position: fixed;
@@ -224,8 +242,8 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
 </head>
 <body>
   <div class="topbar">
-    <h1>💇 ${escapeHtml(tenant.name)} — Services</h1>
-    <p>${escapeHtml(tenant.location || 'Add or edit your salon services below')}</p>
+    <h1>💇 ${escapeHtml(tenant.name)} — Salon Setup</h1>
+    <p>${escapeHtml(tenant.location || 'Manage your services and booking deposit rules')}</p>
   </div>
 
   <div class="wrap">
@@ -240,12 +258,69 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
         <div id="servicesList"></div>
         <button type="button" class="btn btn-outline" onclick="addRow(true)">+ Add Another Service</button>
       </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>💰 Booking Deposit &amp; Proof of Payment</span>
+        </div>
+        <p class="subhint">When turned ON, clients must pay your deposit and upload Proof of Payment before their booking is confirmed.</p>
+
+        <label class="toggle-row">
+          <div>
+            <strong>Require Booking Deposit</strong>
+            <span>Hold slot until client sends POP &amp; you approve</span>
+          </div>
+          <input type="checkbox" id="depositRequired" onchange="toggleDepositFields()" />
+        </label>
+
+        <div id="depositFields" class="deposit-fields">
+          <div class="row-2" style="margin-bottom: 10px;">
+            <div class="field" style="margin-bottom: 0;">
+              <label for="depositType">Deposit Type</label>
+              <select id="depositType" onchange="updateAmountLabel()">
+                <option value="fixed">Fixed Amount (USD $)</option>
+                <option value="percent">% of Service Price</option>
+              </select>
+            </div>
+            <div class="field" style="margin-bottom: 0;">
+              <label for="depositAmount" id="depositAmountLabel">Deposit Amount ($)</label>
+              <input type="number" id="depositAmount" step="0.01" min="0.01" max="10000" placeholder="e.g., 10" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="paymentMethod">Payment Method</label>
+            <input type="text" id="paymentMethod" placeholder="e.g., EcoCash / InnBucks / Cash" />
+          </div>
+
+          <div class="row-2" style="margin-bottom: 10px;">
+            <div class="field" style="margin-bottom: 0;">
+              <label for="paymentNumber">Payment Number</label>
+              <input type="text" id="paymentNumber" placeholder="e.g., 0786260696" />
+            </div>
+            <div class="field" style="margin-bottom: 0;">
+              <label for="paymentAccountName">Account Name</label>
+              <input type="text" id="paymentAccountName" placeholder="e.g., Audrey Lisa Mutoko" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="depositHoldMinutes">Hold Unpaid Slot For (minutes)</label>
+            <input type="number" id="depositHoldMinutes" step="15" min="15" max="1440" placeholder="60" />
+          </div>
+
+          <div class="field">
+            <label for="depositPolicy">Booking Policy Notes (shown to clients)</label>
+            <textarea id="depositPolicy"></textarea>
+          </div>
+        </div>
+      </div>
     </form>
   </div>
 
   <div class="sticky-bar">
     <div class="sticky-inner">
-      <button type="button" id="saveBtn" class="btn btn-primary" onclick="saveAll()">💾 Save All Services</button>
+      <button type="button" id="saveBtn" class="btn btn-primary" onclick="saveAll()">💾 Save All Changes</button>
     </div>
   </div>
 
@@ -254,6 +329,7 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
     const BOOKING_LINK = ${JSON.stringify(bookingLink)};
     const WA_SHARE_URL = "https://wa.me/?text=${shareText}";
     let items = ${initialServicesJson};
+    const depositCfg = ${depositConfigJson};
 
     function showBanner(type, html) {
       const el = document.getElementById('banner');
@@ -264,6 +340,39 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
 
     function escapeAttr(v) {
       return String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    }
+
+    function initDepositForm() {
+      document.getElementById('depositRequired').checked = !!depositCfg.depositRequired;
+      document.getElementById('depositType').value = depositCfg.depositType || 'fixed';
+      document.getElementById('depositAmount').value = depositCfg.depositAmount;
+      document.getElementById('paymentMethod').value = depositCfg.paymentMethod || '';
+      document.getElementById('paymentNumber').value = depositCfg.paymentNumber || '';
+      document.getElementById('paymentAccountName').value = depositCfg.paymentAccountName || '';
+      document.getElementById('depositHoldMinutes').value = depositCfg.depositHoldMinutes || 60;
+      document.getElementById('depositPolicy').value = depositCfg.depositPolicy || '';
+      toggleDepositFields();
+      updateAmountLabel();
+    }
+
+    function toggleDepositFields() {
+      const checked = document.getElementById('depositRequired').checked;
+      document.getElementById('depositFields').className = checked ? 'deposit-fields open' : 'deposit-fields';
+    }
+
+    function updateAmountLabel() {
+      const type = document.getElementById('depositType').value;
+      const lbl = document.getElementById('depositAmountLabel');
+      const inp = document.getElementById('depositAmount');
+      if (type === 'percent') {
+        lbl.textContent = 'Deposit Percentage (%)';
+        inp.placeholder = 'e.g., 50';
+        inp.max = '100';
+      } else {
+        lbl.textContent = 'Deposit Amount (USD $)';
+        inp.placeholder = 'e.g., 10';
+        inp.max = '10000';
+      }
     }
 
     function renderList(focusLast) {
@@ -352,6 +461,36 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
         }
       }
 
+      const deposit = {
+        depositRequired: document.getElementById('depositRequired').checked,
+        depositType: document.getElementById('depositType').value,
+        depositAmount: Number(document.getElementById('depositAmount').value || 0),
+        paymentMethod: document.getElementById('paymentMethod').value.trim(),
+        paymentNumber: document.getElementById('paymentNumber').value.trim(),
+        paymentAccountName: document.getElementById('paymentAccountName').value.trim(),
+        depositHoldMinutes: Math.round(Number(document.getElementById('depositHoldMinutes').value || 60)),
+        depositPolicy: document.getElementById('depositPolicy').value.trim(),
+      };
+
+      if (deposit.depositRequired) {
+        if (!Number.isFinite(deposit.depositAmount) || deposit.depositAmount <= 0) {
+          showBanner('error', 'Please enter your deposit amount (greater than 0).');
+          return;
+        }
+        if (deposit.depositType === 'percent' && deposit.depositAmount > 100) {
+          showBanner('error', 'Deposit percentage must be between 1% and 100%.');
+          return;
+        }
+        if (deposit.paymentNumber.length < 5) {
+          showBanner('error', 'Please enter your payment phone/account number (e.g. 0786260696).');
+          return;
+        }
+        if (deposit.paymentAccountName.length < 2) {
+          showBanner('error', 'Please enter your payment account name.');
+          return;
+        }
+      }
+
       const btn = document.getElementById('saveBtn');
       btn.disabled = true;
       btn.textContent = 'Saving...';
@@ -360,15 +499,19 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
         const res = await fetch('/setup/' + encodeURIComponent(TOKEN) + '/save', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ services: clean })
+          body: JSON.stringify({ services: clean, deposit })
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Failed to save services');
+        if (!res.ok) throw new Error(data.error || 'Failed to save changes');
 
         items = data.services && data.services.length > 0 ? data.services : clean;
         renderList(false);
 
-        let msg = '✅ <b>Saved ' + items.length + ' service(s)!</b> Your WhatsApp booking menu is updated right away.';
+        const depStatus = deposit.depositRequired
+          ? ' Booking deposit is <b>ON</b> (' + (deposit.depositType === 'percent' ? deposit.depositAmount + '%' : '$' + deposit.depositAmount.toFixed(2)) + ').'
+          : ' Booking deposit is <b>OFF</b> (instant booking).';
+
+        let msg = '✅ <b>Saved ' + items.length + ' service(s)!</b>' + depStatus;
         if (data.keptDueToBookings && data.keptDueToBookings.length > 0) {
           msg += '<br><small>Note: Kept ' + data.keptDueToBookings.join(', ') + ' because existing appointments use them.</small>';
         }
@@ -381,10 +524,11 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
         showBanner('error', err.message);
       } finally {
         btn.disabled = false;
-        btn.textContent = '💾 Save All Services';
+        btn.textContent = '💾 Save All Changes';
       }
     }
 
+    initDepositForm();
     renderList(false);
   </script>
 </body>
@@ -417,7 +561,7 @@ async function requireValidSetupToken(req, res, next) {
   }
 }
 
-// GET /setup/:token — render simple form-only mobile service editor
+// GET /setup/:token — render simple form-only mobile salon setup editor
 router.get('/:token', requireValidSetupToken, async (req, res) => {
   try {
     const tenant = req.setupTenant;
@@ -438,10 +582,11 @@ router.get('/:token', requireValidSetupToken, async (req, res) => {
   }
 });
 
-// POST /setup/:token/save — upsert/delete services safely in PostgreSQL
+// POST /setup/:token/save — upsert/delete services & update per-salon deposit settings
 router.post('/:token/save', requireValidSetupToken, async (req, res) => {
   const tenant = req.setupTenant;
   const submitted = Array.isArray(req.body?.services) ? req.body.services : [];
+  const deposit = req.body?.deposit || null;
 
   if (submitted.length === 0) {
     return res.status(400).json({ error: 'Please include at least one service.' });
@@ -462,6 +607,23 @@ router.post('/:token/save', requireValidSetupToken, async (req, res) => {
     }
     if (!Number.isFinite(duration) || duration < 5 || duration > 480) {
       return res.status(400).json({ error: `Invalid duration for "${name}" (must be 5-480 min)` });
+    }
+  }
+
+  if (deposit && deposit.depositRequired) {
+    const depAmt = Number(deposit.depositAmount);
+    const depType = deposit.depositType === 'percent' ? 'percent' : 'fixed';
+    if (!Number.isFinite(depAmt) || depAmt <= 0) {
+      return res.status(400).json({ error: 'Deposit amount must be greater than 0.' });
+    }
+    if (depType === 'percent' && depAmt > 100) {
+      return res.status(400).json({ error: 'Deposit percentage must be between 1 and 100.' });
+    }
+    if (!deposit.paymentNumber || String(deposit.paymentNumber).trim().length < 5) {
+      return res.status(400).json({ error: 'Payment number is required when deposit is enabled.' });
+    }
+    if (!deposit.paymentAccountName || String(deposit.paymentAccountName).trim().length < 2) {
+      return res.status(400).json({ error: 'Payment account name is required when deposit is enabled.' });
     }
   }
 
@@ -513,15 +675,55 @@ router.post('/:token/save', requireValidSetupToken, async (req, res) => {
       }
     }
 
+    if (deposit) {
+      const safeType = deposit.depositType === 'percent' ? 'percent' : 'fixed';
+      const safeAmt = Math.max(0, Number(deposit.depositAmount) || 0);
+      const safeHold = Math.max(15, Math.min(1440, Math.round(Number(deposit.depositHoldMinutes) || 60)));
+      await client.query(
+        `UPDATE tenants
+         SET deposit_required = $1,
+             deposit_type = $2,
+             deposit_amount = $3,
+             payment_method = $4,
+             payment_number = $5,
+             payment_account_name = $6,
+             deposit_policy = $7,
+             deposit_hold_minutes = $8
+         WHERE id = $9`,
+        [
+          !!deposit.depositRequired,
+          safeType,
+          safeAmt,
+          deposit.paymentMethod ? String(deposit.paymentMethod).trim() : null,
+          deposit.paymentNumber ? String(deposit.paymentNumber).trim() : null,
+          deposit.paymentAccountName ? String(deposit.paymentAccountName).trim() : null,
+          deposit.depositPolicy ? String(deposit.depositPolicy).trim() : null,
+          safeHold,
+          tenant.id,
+        ]
+      );
+    }
+
     await client.query('COMMIT');
 
     const updatedServices = await serviceModel.findByTenant(tenant.id);
+    let depositLine = '';
+    if (deposit) {
+      if (deposit.depositRequired) {
+        const amtLabel = deposit.depositType === 'percent'
+          ? `${deposit.depositAmount}%`
+          : `$${Number(deposit.depositAmount).toFixed(2)}`;
+        depositLine = `\n💰 Booking deposit: *ON* (${amtLabel} via ${deposit.paymentMethod || 'Mobile Money'} — ${deposit.paymentNumber})`;
+      } else {
+        depositLine = `\n💰 Booking deposit: *OFF* (instant confirmation)`;
+      }
+    }
 
     sendMessage(
       tenant.owner_phone,
-      `✅ *Service Menu Updated!*\n\n` +
-      `Saved *${updatedServices.length} service(s)* for *${tenant.name}*.\n\n` +
-      `Type *3* to view your services or *7* for your ready-to-share booking link.`
+      `✅ *Salon Setup Updated!*\n\n` +
+      `Saved *${updatedServices.length} service(s)* for *${tenant.name}*.${depositLine}\n\n` +
+      `Type *3* to view services, *7* for your booking link, or *13* to check pending POP approvals.`
     ).catch((err) => logger.warn(`Could not send web-save WA confirmation: ${err.message}`));
 
     return res.json({
@@ -537,7 +739,7 @@ router.post('/:token/save', requireValidSetupToken, async (req, res) => {
   } catch (err) {
     await client.query('ROLLBACK');
     logger.error(`Service setup save failed for tenant ${tenant.id}: ${err.message}`);
-    return res.status(500).json({ error: 'Database error while saving services. Please try again.' });
+    return res.status(500).json({ error: 'Database error while saving changes. Please try again.' });
   } finally {
     client.release();
   }

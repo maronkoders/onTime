@@ -6,7 +6,7 @@ const pgSession = require('connect-pg-simple')(session);
 const morgan = require('morgan');
 const logger = require('./utils/logger');
 const { pool } = require('./config/db');
-const { startDailyNotifications } = require('./services/notifications');
+const { startDailyNotifications, startPendingPaymentExpiryJob } = require('./services/notifications');
 const { startExpiryReminderJob } = require('./services/subscriptionReminder');
 const webhookController = require('./controllers/webhook');
 const simulatorRoutes = require('./routes/simulator');
@@ -249,6 +249,7 @@ async function start() {
 
     // 3. Start background jobs
     startDailyNotifications();
+    startPendingPaymentExpiryJob();
     startExpiryReminderJob();
 
     // 4. Initialize WhatsApp provider (Baileys or legacy WhatsApp Web)

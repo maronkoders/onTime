@@ -5,7 +5,8 @@ const appointmentModel = require('../models/appointment');
 const clientModel = require('../models/client');
 const sessionService = require('../services/session');
 const scheduler = require('../services/scheduler');
-const { sendMessage } = require('../services/whatsapp');
+const { sendMessage, sendImage, sendDocument } = require('../services/whatsapp');
+const { trackPendingPaymentHold } = require('../services/notifications');
 const { formatCurrency, formatServiceTable, generateBookingLink } = require('../utils/helpers');
 const {
   isValidDate,
@@ -109,12 +110,39 @@ async function startBooking(phone, bookingCode) {
     return sendMessage(phone, `❌ *${tenant.name}* hasn't set up any services yet. Please try again later.`);
   }
 
-  // Check if client already has an upcoming appointment at ANY salon
-  const existingAppointment = await appointmentModel.findUpcomingByClientPhone(phone);
+  // Check if client already has an active or pending appointment at ANY salon
+  const existingAppointment = await appointmentModel.findActiveBookingByClientPhone(phone);
   if (existingAppointment) {
     const hTime = toHarareTime(existingAppointment.start_time);
     const dateStr = hTime.toISOString().split('T')[0];
     const timeStr = formatTime(hTime);
+
+    if (existingAppointment.status === 'pending_payment') {
+      return sendMessage(
+        phone,
+        `⏳ *You already have a slot reserved awaiting payment!*\n\n` +
+        `📋 *Reserved Booking (#${existingAppointment.id}):*\n` +
+        `   💇 ${existingAppointment.service_name}\n` +
+        `   🏪 ${existingAppointment.salon_name}\n` +
+        `   📅 ${formatDateLong(dateStr)} at ${timeStr}\n` +
+        `   💰 Deposit Required: *${formatCurrency(existingAppointment.deposit_amount || 0)}*\n\n` +
+        `📸 Reply right here with your *Proof of Payment screenshot* (or paste your confirmation SMS) to confirm.\n` +
+        `❌ Or type *CANCEL ${existingAppointment.id}* to release this slot and book a different one.`
+      );
+    }
+
+    if (existingAppointment.status === 'pending_approval') {
+      return sendMessage(
+        phone,
+        `🔍 *Your Proof of Payment is Under Review!*\n\n` +
+        `📋 *Booking (#${existingAppointment.id}):*\n` +
+        `   💇 ${existingAppointment.service_name}\n` +
+        `   🏪 ${existingAppointment.salon_name}\n` +
+        `   📅 ${formatDateLong(dateStr)} at ${timeStr}\n\n` +
+        `*${existingAppointment.salon_name}* is currently verifying your deposit. You'll receive a confirmation message right here once approved!\n\n` +
+        `❌ Type *CANCEL ${existingAppointment.id}* if you need to cancel.`
+      );
+    }
 
     let message = `❌ *You already have an upcoming appointment!*\n\n`;
     message += `📋 *Existing Appointment:*\n`;
@@ -386,15 +414,25 @@ async function handleTimeSelection(phone, body, session) {
 
   const selectedTime = slots[num - 1];
   const formattedDate = formatDateLong(session.context.selected_date);
+  const tenant = await tenantModel.findById(session.tenant_id);
+  const requiredDeposit = tenantModel.calculateRequiredDeposit(tenant, session.context.selected_service_price);
 
   await sessionService.updateSession(phone, {
     state: 'awaiting_confirmation',
     context: {
       ...session.context,
       selected_time: selectedTime,
+      required_deposit: requiredDeposit,
       prev_state: 'awaiting_time',
     },
   });
+
+  const depositSummaryLine = requiredDeposit > 0
+    ? `💳 Deposit Required: *${formatCurrency(requiredDeposit)}* _(to confirm slot)_\n`
+    : '';
+  const confirmOptionLabel = requiredDeposit > 0
+    ? '1 - Reserve slot & view payment details'
+    : '1 - Confirm booking';
 
   return sendMessage(
     phone,
@@ -402,11 +440,12 @@ async function handleTimeSelection(phone, body, session) {
     `🏪 Salon: *${session.context.salon_name}*\n` +
     `💇 Service: *${session.context.selected_service_name}*\n` +
     `💰 Price: ${formatCurrency(session.context.selected_service_price)}\n` +
+    depositSummaryLine +
     `📅 Date: *${formattedDate}*\n` +
     `🕐 Time: *${selectedTime}*\n` +
     `⏱️ Duration: ${session.context.selected_service_duration} min\n\n` +
     `*Options:*\n` +
-    `1 - Confirm booking\n` +
+    `${confirmOptionLabel}\n` +
     `2 - Cancel booking\n` +
     `3 - Go back - Change time\n\n` +
     `Type the number to proceed.`
@@ -436,10 +475,69 @@ async function handleConfirmation(phone, body, session) {
   const ctx = session.context;
 
   try {
-    // Create the appointment
+    const tenant = await tenantModel.findById(session.tenant_id);
+    const requiredDeposit = tenantModel.calculateRequiredDeposit(tenant, ctx.selected_service_price);
     const startTimeUTC = createUTCDateTime(ctx.selected_date, ctx.selected_time);
     const endTimeUTC = new Date(startTimeUTC.getTime() + ctx.selected_service_duration * 60 * 1000);
 
+    // --- Deposit Required Path: hold slot as pending_payment until POP is uploaded & approved ---
+    if (requiredDeposit > 0 && tenant) {
+      const holdMinutes = tenant.deposit_hold_minutes || 60;
+      const paymentExpiresAt = new Date(Date.now() + holdMinutes * 60 * 1000);
+
+      const appointment = await appointmentModel.create({
+        tenantId: session.tenant_id,
+        clientName: ctx.client_name,
+        clientPhone: phone,
+        serviceId: ctx.selected_service_id,
+        startTime: startTimeUTC.toISOString(),
+        endTime: endTimeUTC.toISOString(),
+        status: 'pending_payment',
+        depositAmount: requiredDeposit,
+        paymentExpiresAt: paymentExpiresAt.toISOString(),
+      });
+
+      trackPendingPaymentHold();
+      await clientModel.getOrCreate(phone, ctx.client_name, session.tenant_id);
+
+      await sessionService.setSession(phone, {
+        role: 'client',
+        state: 'awaiting_pop',
+        tenant_id: session.tenant_id,
+        context: {
+          appointment_id: appointment.id,
+          client_name: ctx.client_name,
+          salon_name: tenant.name,
+        },
+      });
+
+      const formattedDate = formatDateLong(ctx.selected_date);
+      const paymentMethodLine = tenant.payment_method ? `📱 *Payment Method:* ${tenant.payment_method}\n` : '';
+      const paymentNumberLine = tenant.payment_number ? `📞 *Number:* ${tenant.payment_number}\n` : '';
+      const accountNameLine = tenant.payment_account_name ? `👤 *Account Name:* ${tenant.payment_account_name}\n` : '';
+      const policyBlock = tenant.deposit_policy || tenantModel.DEFAULT_DEPOSIT_POLICY;
+
+      return sendMessage(
+        phone,
+        `⏳ *Slot Reserved for ${holdMinutes} Minutes!*\n\n` +
+        `👤 *Name:* ${ctx.client_name}\n` +
+        `📅 *Date:* ${formattedDate}\n` +
+        `⏰ *Time:* ${ctx.selected_time}\n` +
+        `💇 *Service:* ${ctx.selected_service_name} (${formatCurrency(ctx.selected_service_price)})\n` +
+        `🆔 *Booking ID:* #${appointment.id}\n\n` +
+        `💰 *Deposit Required:* ${formatCurrency(requiredDeposit)}\n` +
+        paymentMethodLine +
+        paymentNumberLine +
+        accountNameLine +
+        `📝 *Reference:* ${ctx.client_name} + ${ctx.selected_service_name}\n\n` +
+        `📸 *Kindly send your Proof of Payment screenshot* (or paste your confirmation SMS) right here to confirm your booking ✅\n\n` +
+        `⚠️ *Please Note:*\n${policyBlock}\n\n` +
+        `We can't wait to have you looking stunning 💕\n` +
+        `_Type *CANCEL* to cancel this reservation._`
+      );
+    }
+
+    // --- Standard Instant Confirmation Path (deposit_required = false) ---
     const appointment = await appointmentModel.create({
       tenantId: session.tenant_id,
       clientName: ctx.client_name,
@@ -447,6 +545,7 @@ async function handleConfirmation(phone, body, session) {
       serviceId: ctx.selected_service_id,
       startTime: startTimeUTC.toISOString(),
       endTime: endTimeUTC.toISOString(),
+      status: 'confirmed',
     });
 
     // Save/update client record for returning client recognition
@@ -455,7 +554,6 @@ async function handleConfirmation(phone, body, session) {
     await sessionService.clearSession(phone);
 
     // Notify the salon owner
-    const tenant = await tenantModel.findById(session.tenant_id);
     if (tenant) {
       const formattedDate = formatDateLong(ctx.selected_date);
       const cleanPhone = phone.replace(/^\+/, '');
@@ -520,6 +618,109 @@ async function handleConfirmation(phone, body, session) {
   }
 }
 
+async function handlePopSubmission(phone, body, media, pendingAppt) {
+  const trimmed = (body || '').trim();
+  const lower = trimmed.toLowerCase();
+
+  // Allow client to cancel their unpaid hold
+  if (lower === 'cancel' || lower === `cancel ${pendingAppt.id}` || lower.startsWith('cancel ')) {
+    await appointmentModel.cancelByClient(pendingAppt.id, phone);
+    await sessionService.clearSession(phone);
+    return sendMessage(
+      phone,
+      `✅ Your reservation *#${pendingAppt.id}* at *${pendingAppt.salon_name}* has been cancelled and the time slot has been released.`
+    );
+  }
+
+  // Handle oversized media file
+  if (media && media.oversized) {
+    return sendMessage(
+      phone,
+      '❌ That file is too large (max 10 MB). Please send a regular screenshot of your Proof of Payment or paste your EcoCash/InnBucks confirmation SMS.'
+    );
+  }
+
+  const hasMediaPop = !!(media && (media.type === 'image' || media.type === 'document'));
+  const trivialWords = new Set(['hi', 'hello', 'hey', 'hie', 'ok', 'okay', 'yes', 'no', 'help', 'menu', '1', '2', '3', '4']);
+  const hasTextPop = trimmed.length >= 6 && !trivialWords.has(lower);
+
+  if (!hasMediaPop && !hasTextPop) {
+    const hTime = toHarareTime(pendingAppt.start_time);
+    const dateStr = hTime.toISOString().split('T')[0];
+    const timeStr = formatTime(hTime);
+    return sendMessage(
+      phone,
+      `⏳ *Awaiting Your Proof of Payment (#${pendingAppt.id})*\n\n` +
+      `🏪 ${pendingAppt.salon_name} — *${pendingAppt.service_name}*\n` +
+      `📅 ${formatDateLong(dateStr)} at ${timeStr}\n` +
+      `💰 Deposit: *${formatCurrency(pendingAppt.deposit_amount || 0)}*\n\n` +
+      `📸 Please upload a *screenshot of your Proof of Payment* (or paste your EcoCash/InnBucks confirmation SMS) right here to confirm.\n` +
+      `_Type *CANCEL* to cancel this reservation._`
+    );
+  }
+
+  const popReference = hasMediaPop
+    ? (trimmed || `[${media.type === 'document' ? 'PDF' : 'Image'} Proof of Payment]`)
+    : trimmed.substring(0, 500);
+
+  const updated = await appointmentModel.submitProofOfPayment(pendingAppt.id, phone, popReference);
+  if (!updated) {
+    await sessionService.clearSession(phone);
+    return sendMessage(
+      phone,
+      `⏳ Sorry, reservation *#${pendingAppt.id}* has already expired or been updated. Please tap the salon's booking link to pick a new slot.`
+    );
+  }
+
+  await sessionService.clearSession(phone);
+
+  const hTime = toHarareTime(pendingAppt.start_time);
+  const dateStr = hTime.toISOString().split('T')[0];
+  const timeStr = formatTime(hTime);
+  const cleanPhone = phone.replace(/^\+/, '');
+  const waLink = `https://wa.me/${cleanPhone}`;
+
+  const refBlock = hasTextPop ? `\n📝 *Client Payment Details:*\n${trimmed.substring(0, 400)}\n` : '';
+  const ownerCaption =
+    `💸 *Payment Verification Needed — #${pendingAppt.id}*\n\n` +
+    `👤 Client: *${pendingAppt.client_name}*\n` +
+    `📱 WhatsApp: ${waLink}\n` +
+    `💇 Service: *${pendingAppt.service_name}* (${formatCurrency(pendingAppt.price || 0)})\n` +
+    `📅 Date: *${formatDateLong(dateStr)}* at *${timeStr}*\n` +
+    `💰 Expected Deposit: *${formatCurrency(pendingAppt.deposit_amount || 0)}*` +
+    refBlock +
+    `\n\n✅ Reply *APPROVE ${pendingAppt.id}* to confirm booking\n` +
+    `❌ Reply *REJECT ${pendingAppt.id}* (or *REJECT ${pendingAppt.id} <reason>*) if not received`;
+
+  if (pendingAppt.salon_owner_phone) {
+    let notifyPromise;
+    if (hasMediaPop && media.buffer && media.type === 'image') {
+      notifyPromise = sendImage(pendingAppt.salon_owner_phone, media.buffer, ownerCaption, media.mimetype);
+    } else if (hasMediaPop && media.buffer && media.type === 'document') {
+      notifyPromise = sendDocument(
+        pendingAppt.salon_owner_phone,
+        media.buffer,
+        media.fileName || 'proof_of_payment.pdf',
+        ownerCaption,
+        media.mimetype
+      );
+    } else {
+      notifyPromise = sendMessage(pendingAppt.salon_owner_phone, ownerCaption);
+    }
+
+    notifyPromise.catch((err) => logger.error(`Failed forwarding POP #${pendingAppt.id} to salon owner: ${err.message}`));
+  }
+
+  return sendMessage(
+    phone,
+    `📩 *Proof of Payment Received!*\n\n` +
+    `Thank you, *${pendingAppt.client_name}*! We've sent your Proof of Payment for Booking *#${pendingAppt.id}* to *${pendingAppt.salon_name}* for verification.\n\n` +
+    `💇 ${pendingAppt.service_name}\n` +
+    `📅 ${formatDateLong(dateStr)} at ${timeStr}\n\n` +
+    `You'll receive a confirmation message right here as soon as your deposit is verified! 💕`
+  );
+}
+
 async function showClientAppointments(phone) {
   const appointments = await appointmentModel.findByClientPhone(phone);
 
@@ -545,7 +746,13 @@ async function showClientAppointments(phone) {
     const dateStr = hTime.toISOString().split('T')[0];
     const timeStr = formatTime(hTime);
     logger.info(`[VIEW DEBUG] Formatted time string: ${timeStr}`);
-    return `${i + 1}. *${a.service_name || 'Service'}* at *${a.salon_name}*\n   📅 ${formatDateLong(dateStr)} at ${timeStr}\n   🆔 ID: #${a.id}`;
+    const statusBadge =
+      a.status === 'pending_payment'
+        ? '⏳ Awaiting Proof of Payment'
+        : a.status === 'pending_approval'
+          ? '🔍 Payment Under Review'
+          : '✅ Confirmed';
+    return `${i + 1}. *${a.service_name || 'Service'}* at *${a.salon_name}*\n   📅 ${formatDateLong(dateStr)} at ${timeStr}\n   📌 Status: ${statusBadge}\n   🆔 ID: #${a.id}`;
   });
 
   return sendMessage(
@@ -725,10 +932,17 @@ async function showReturningClientMenu(phone, client, hasUpcoming, upcomingAppt)
     const dateStr = hTime.toISOString().split('T')[0];
     const timeStr = formatTime(hTime);
 
+    const statusLine = upcomingAppt.status === 'pending_approval'
+      ? `   📌 Status: 🔍 Payment Under Review\n`
+      : upcomingAppt.status === 'pending_payment'
+        ? `   📌 Status: ⏳ Awaiting Proof of Payment\n`
+        : '';
+
     message += `📋 *You have an upcoming appointment:*\n`;
     message += `   💇 ${upcomingAppt.service_name}\n`;
     message += `   🏪 ${upcomingAppt.salon_name}\n`;
-    message += `   📅 ${formatDateLong(dateStr)} at ${timeStr}\n\n`;
+    message += `   📅 ${formatDateLong(dateStr)} at ${timeStr}\n`;
+    message += statusLine + `\n`;
     message += `*What would you like to do?*\n\n`;
     message += `1 - See my appointment - View details\n`;
     message += `2 - Reschedule - Change date/time\n`;
@@ -771,8 +985,8 @@ async function handleReturningClientMenu(phone, body, session) {
 
   // Option 3: Cancel
   if (input === '3') {
-    // Get upcoming appointment to suggest cancelling
-    const upcoming = await appointmentModel.findUpcomingByClientPhone(phone);
+    // Get active/pending appointment to cancel
+    const upcoming = await appointmentModel.findActiveBookingByClientPhone(phone);
     if (upcoming) {
       return cancelClientAppointment(phone, upcoming.id.toString());
     }
@@ -1144,4 +1358,5 @@ module.exports = {
   handleClientMessage,
   startBooking,
   showReturningClientMenu,
+  handlePopSubmission,
 };

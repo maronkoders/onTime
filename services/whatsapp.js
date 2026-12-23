@@ -30,6 +30,28 @@ async function sendMessage(to, body) {
 }
 
 /**
+ * Send an image with caption (falls back to text message if provider doesn't support media)
+ */
+async function sendImage(to, buffer, caption = '', mimetype = 'image/jpeg') {
+  const svc = getProviderService();
+  if (typeof svc.sendImage === 'function') {
+    return svc.sendImage(to, buffer, caption, mimetype);
+  }
+  return svc.sendMessage(to, caption);
+}
+
+/**
+ * Send a document with caption (falls back to text message if provider doesn't support media)
+ */
+async function sendDocument(to, buffer, fileName = 'proof_of_payment.pdf', caption = '', mimetype = 'application/pdf') {
+  const svc = getProviderService();
+  if (typeof svc.sendDocument === 'function') {
+    return svc.sendDocument(to, buffer, fileName, caption, mimetype);
+  }
+  return svc.sendMessage(to, caption);
+}
+
+/**
  * Initialize the WhatsApp provider (for Baileys and WhatsApp Web)
  */
 function initialize(onMessageReceived) {
@@ -97,6 +119,8 @@ async function resetSession(onMessageReceived) {
 
 module.exports = {
   sendMessage,
+  sendImage,
+  sendDocument,
   initialize,
   getStatus,
   getLatestQr,
