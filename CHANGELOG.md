@@ -1,0 +1,114 @@
+# Changelog
+
+All notable changes to **OnTime** (WhatsApp multi-tenant salon booking platform) will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
+
+- **MAJOR (`X.0.0`)** — Breaking changes (e.g., incompatible DB schema changes, removing an active WhatsApp provider or command workflow)
+- **MINOR (`x.Y.0`)** — Backwards-compatible new features (e.g., new booking steps, deposit verification, web editor, new provider adapters)
+- **PATCH (`x.y.Z`)** — Backwards-compatible bug fixes, security hardening, copy/pricing adjustments, and performance improvements
+
+---
+
+## [Unreleased]
+
+### Planned
+- Direct Meta WhatsApp Cloud API adapter (`services/whatsappCloud.js`) with pre-approved Utility templates
+- Automated cleanup / WhatsApp document delivery for exported appointment PDFs
+
+---
+
+## [1.4.0] - 2026-12-23
+
+### Added
+- **Per-Salon Booking Deposits & Proof of Payment (POP) Workflow** (`15bba6a`):
+  - Per-salon deposit settings in the `/setup/:token` web form (optional toggle, each salon sets its own Fixed USD amount or `%` of service price, payment method, payment number, account name, slot hold minutes, and booking policy notes).
+  - Database migration `sql/migration_booking_deposits.sql` adding deposit settings to `tenants` and payment verification lifecycle columns (`deposit_amount`, `payment_expires_at`, `pop_reference`, `pop_submitted_at`, `payment_verified_at`, `rejection_reason`) to `appointments`.
+  - Slot-locking for `pending_payment` and `pending_approval` bookings so two clients cannot pay deposits for the same time slot, paired with an idle-DB-friendly 5-minute expiry job in `services/notifications.js`.
+  - Provider-agnostic incoming/outgoing image and PDF media handling (`downloadMediaMessage`, `sendImage`, `sendDocument`) in `services/whatsappBaileys.js`, `services/whatsappTwilio.js`, and `services/whatsapp.js` to receive client POP screenshots/PDFs (or pasted EcoCash/InnBucks confirmation SMS) and forward them directly to the salon owner.
+  - Session-independent POP routing in `controllers/webhook.js` so clients who pay after the 30-minute conversation TTL still match their active `pending_payment` reservation.
+  - Salon owner verification commands in `controllers/admin.js`: `13` / `PENDING`, `APPROVE [id]`, and `REJECT [id] [reason]` with automatic client notifications.
+
+---
+
+## [1.3.0] - 2026-12-22
+
+### Added
+- **1-Tap Mobile Web Service Editor** (`320827b`, `e8a1815`):
+  - Mounted `/setup/:token` (`routes/serviceSetup.js`) with tamper-proof 24-hour HMAC-signed tokens (`services/serviceImporter.js`) so salon owners can add, edit, and remove services on a clean mobile form without typing services one by one in WhatsApp.
+  - Added owner menu option `12` / `IMPORT` (and link delivery on registration completion) with transactional PostgreSQL updates that protect services referenced by existing appointments.
+- **Ready-to-Forward Client Booking Cards** (`49ea1e9`):
+  - Registration completion, setup `DONE`, and `7` / `LINK` now send a standalone, clutter-free client invite message containing a clickable `https://wa.me/<bot>?text=book%20<CODE>` link for 1-tap forwarding to clients, WhatsApp Status, and social bios.
+
+### Changed
+- Simplified `/setup/:token` and WhatsApp `12` / `IMPORT` to a focused form-only editor, removing plain-text bulk paste and starter template clutter (`e8a1815`).
+
+---
+
+## [1.2.1] - 2026-12-22
+
+### Added
+- Persistent PostgreSQL session storage (`sql/migration_sessions.sql`) for WhatsApp conversations (`user_sessions` in `services/session.js`) and Super Admin web sessions (`admin_sessions` via `connect-pg-simple` in `server.js`) (`cc62daf`).
+- Technical architecture, server sizing, WhatsApp Business Cloud API cost analysis, and unit economics documentation in `TECH_STACK.md` (`cc62daf`).
+- Quick link to **WhatsApp QR Pairing** (`/qr`) inside the Super Admin dashboard overview (`cc62daf`).
+
+### Changed
+- Updated default subscription plans from `$5`/`$50` to `$10/mo` (`$10` monthly, `$25` quarterly, `$45` semi-annual, `$85` annual) loaded dynamically from `subscription_fees` (`cc62daf`).
+- Supported `SUPER_ADMIN_USERNAME` and `SUPER_ADMIN_PASSWORD` environment variables during initial super-admin seeding in `scripts/migrate-all.js` (`cc62daf`).
+
+### Fixed
+- Fixed registration crash (`Cannot read properties of undefined (reading 'replace')`) when `BOT_PHONE_NUMBER` was unset by auto-detecting the live paired Baileys phone number (`getConnectedPhone()`) and hardening `generateBookingLink()` (`7a72909`).
+- Fixed stale registration session recovery in `controllers/webhook.js` if a tenant record already existed (`7a72909`).
+- Fixed daily notification cron schedule in `services/notifications.js` to run at `12:00` `Africa/Harare` instead of firing 2 hours early under `TZ=Africa/Harare` (`cc62daf`).
+
+### Security
+- Disabled `/simulator` routes when `NODE_ENV=production` (`cc62daf`).
+- Protected `/qr`, `/whatsapp/qr`, and `/whatsapp/status` endpoints with `requireSuperAdmin` middleware (`cc62daf`).
+- Hardened Super Admin session cookies with `httpOnly: true` and `sameSite: 'lax'` (`cc62daf`).
+
+---
+
+## [1.2.0] - 2026-12-21
+
+### Added
+- Lightweight `@whiskeysockets/baileys` v7 WhatsApp provider (`services/whatsappBaileys.js`) eliminating Puppeteer/Chromium RAM overhead (~60–90 MB RAM) (`2f43675`).
+- PostgreSQL-backed Baileys multi-device authentication persistence (`whatsapp_auth_state` via `services/baileysAuthPostgres.js` and `sql/migration_whatsapp_auth.sql`) so restarts never require re-scanning the QR code (`2f43675`).
+- Render Blueprint configuration (`render.yaml`) targeting Neon PostgreSQL and branch `feat/baileys` (`2f43675`, `2442e5e`).
+
+---
+
+## [1.1.0] - 2026-05-31
+
+### Added
+- Automated day-before client appointment reminders with per-tenant `send_customer_reminders` toggle (`717e263`).
+- Database-backed `super_admins` table with `bcryptjs` password verification (`7391e76`) and global `system_settings` management (`1b21314`).
+- Browser-accessible QR code pairing page (`/qr`) and WhatsApp Web provider (`5315fd2`, `42e3a34`, `c1959e0`).
+
+### Changed
+- Replaced Redis session dependency with lightweight in-memory sessions and tuned production logging to reduce hosting usage (`6e6a7af`, `1c056a8`).
+
+### Fixed
+- Forced PostgreSQL `pg` type parser (OID `1114`) to interpret `TIMESTAMP WITHOUT TIME ZONE` as UTC, resolving double-booking and Harare timezone offset bugs (`2227ed7`, `ba3f1b5`).
+- Resolved startup 502 health-check issues by binding Express HTTP listener before running background migrations (`5aa879d`, `0bfd5aa`).
+
+---
+
+## [1.0.0] - 2026-04-04
+
+### Added
+- Initial multi-tenant WhatsApp salon booking MVP (`e512ed5`, `c62404a`) built with Node.js, Express, PostgreSQL, and Twilio WhatsApp.
+- Salon self-registration flow with `BACK` navigation, working hours parser, and service catalog CRUD (`0a847ee`, `1702992`).
+- Conversational client booking flow with returning-client recognition, slot conflict detection, cancellation, and rate-limited rescheduling (max 3 per appointment) (`2c52d91`, `a97e4b2`, `ba875e4`, `14922d9`).
+- Super Admin web dashboard (`/admin`) with salon overview, trial periods, subscription fees, subscription tracking, expiry reminder cron job, and revenue ledger (`4261851`, `eef8898`, `6f27706`, `914da5b`, `71cb7be`, `90aa89a`).
+- Unified database migration scripts (`npm run migrate:all`, `npm run migrate:db-reset`) (`69253f3`).
+- On-demand PDF appointment schedule export via `pdfkit` (`95af823`).
+
+---
+
+[Unreleased]: https://github.com/maronkoders/onTime/compare/v1.4.0...feat/baileys
+[1.4.0]: https://github.com/maronkoders/onTime/compare/e8a1815...v1.4.0
+[1.3.0]: https://github.com/maronkoders/onTime/compare/7a72909...e8a1815
+[1.2.1]: https://github.com/maronkoders/onTime/compare/2442e5e...7a72909
+[1.2.0]: https://github.com/maronkoders/onTime/compare/10459b6...2442e5e
+[1.1.0]: https://github.com/maronkoders/onTime/compare/14922d9...717e263
+[1.0.0]: https://github.com/maronkoders/onTime/releases/tag/v1.0.0
