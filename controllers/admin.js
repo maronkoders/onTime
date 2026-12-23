@@ -186,12 +186,16 @@ async function handleAdminMessage(phone, body, session, tenant) {
     return sendShareableBookingCard(phone, tenant, link);
   }
 
-  if (lowerBody.startsWith('cancel ') || lowerBody === '8') {
-    const idStr = lowerBody === '8' ? '' : body.substring('cancel'.length).trim();
-    if (lowerBody === '8' || !idStr) {
-      return sendMessage(phone, 'Please provide an appointment ID.\nUsage: Type *CANCEL <id>* (e.g., CANCEL 42) or just the number with ID like *8 42*');
+  if (lowerBody.startsWith('cancel ') || lowerBody.startsWith('8 ') || lowerBody === '8') {
+    const rawArg = lowerBody === '8'
+      ? ''
+      : lowerBody.startsWith('8 ')
+        ? body.substring(2).trim()
+        : body.substring('cancel'.length).trim();
+    if (!rawArg) {
+      return sendMessage(phone, 'Please provide an appointment ID.\nUsage: *CANCEL <id> [reason]* (e.g., CANCEL 42 Stylist unavailable)');
     }
-    return cancelAppointment(phone, tenant, idStr);
+    return cancelAppointment(phone, tenant, rawArg);
   }
 
   if (lowerBody === 'reset') {
@@ -232,6 +236,13 @@ async function handleAdminMessage(phone, body, session, tenant) {
   if (lowerBody === 'reject' || lowerBody.startsWith('reject ')) {
     const arg = lowerBody === 'reject' ? '' : body.substring('reject'.length).trim();
     return handleRejectPayment(phone, tenant, arg);
+  }
+
+  if (lowerBody.startsWith('done ') || lowerBody.startsWith('complete ')) {
+    const arg = lowerBody.startsWith('done ')
+      ? body.substring('done'.length).trim()
+      : body.substring('complete'.length).trim();
+    return handleMarkAppointmentDone(phone, tenant, arg);
   }
 
   // Unknown command - show help menu
@@ -887,18 +898,48 @@ _Type *BACK* to return to main menu_`
   );
 }
 
-async function cancelAppointment(phone, tenant, idStr) {
-  const id = parseInt(idStr, 10);
+async function cancelAppointment(phone, tenant, rawArg) {
+  const parts = String(rawArg || '').trim().split(/\s+/).filter(Boolean);
+  const id = parseInt((parts[0] || '').replace(/^#/, ''), 10);
+  const reason = parts.slice(1).join(' ').trim();
+
   if (isNaN(id)) {
-    return sendMessage(phone, 'Please provide a valid appointment ID.\nUsage: *cancel <id>*');
+    return sendMessage(phone, 'Please provide a valid appointment ID.\nUsage: *CANCEL <id> [reason]* (e.g., CANCEL 42 Emergency)');
   }
 
-  const cancelled = await appointmentModel.cancel(id, tenant.id);
+  const cancelled = await appointmentModel.cancel(id, tenant.id, reason || null);
   if (!cancelled) {
     return sendMessage(phone, `Appointment #${id} not found or already cancelled.`);
   }
 
-  return sendMessage(phone, `✅ Appointment #${id} has been cancelled.\n\n_Type *BACK* to return to main menu_`);
+  // Notify client of cancellation with reason
+  if (cancelled.client_phone) {
+    const reasonLine = reason ? `\n📝 *Reason:* ${reason}` : '';
+    sendMessage(
+      cancelled.client_phone,
+      `⚠️ *Appointment Cancelled*\n\nYour appointment *#${id}* at *${tenant.name}* has been cancelled by the salon.${reasonLine}\n\nPlease contact the salon or use their booking link to reschedule.`
+    ).catch((err) => logger.error(`Failed notifying client of salon cancellation #${id}: ${err.message}`));
+  }
+
+  const reasonNote = reason ? `\n📝 Reason recorded: ${reason}` : '';
+  return sendMessage(phone, `✅ Appointment #${id} has been cancelled.${reasonNote}\n\n_Type *BACK* to return to main menu_`);
+}
+
+async function handleMarkAppointmentDone(phone, tenant, rawArg) {
+  const id = parseInt(String(rawArg || '').trim().replace(/^#/, ''), 10);
+  if (isNaN(id)) {
+    return sendMessage(phone, 'Please provide a valid appointment ID.\nUsage: *DONE <id>* (e.g., DONE 42)');
+  }
+
+  const completed = await appointmentModel.markCompleted(id, tenant.id);
+  if (!completed) {
+    return sendMessage(phone, `❌ Confirmed appointment *#${id}* not found (it may already be marked done, pending, or cancelled).`);
+  }
+
+  return sendMessage(
+    phone,
+    `✅ *Appointment #${id} Marked as Done!*\n\n👤 Client: *${completed.client_name}*\nThank you for updating your schedule!`
+  );
 }
 
 async function showHelp(phone, tenant) {
@@ -943,7 +984,9 @@ async function showHelp(phone, tenant) {
 ` +
     `Type *APPROVE 42* or *REJECT 42* to verify deposit POP
 ` +
-    `Type *8* to cancel appointment #42
+    `Type *DONE 42* to mark an appointment attended
+` +
+    `Type *CANCEL 42 <reason>* to cancel with reason
 
 ` +
     `_Type *BACK* at any time to return to this menu_

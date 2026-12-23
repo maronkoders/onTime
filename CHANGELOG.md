@@ -18,6 +18,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.5.0] - 2026-12-23
+
+### Added
+- **Full Appointment Lifecycle Tracking & Salon Dashboard Status View**:
+  - Database migration `sql/migration_appointment_lifecycle.sql` adding `cancellation_reason`, `cancelled_by`, `cancelled_at`, and `completed_at` to `appointments`.
+  - Upgraded `/admin/salon/:id` Appointments table (`routes/superAdmin.js`) with distinct color-coded status badges (**Reserved**, **POP Review**, **Payment Approved**, **Upcoming**, **Done**, **Cancelled**, **Expired**), clickable status filter pills with live counts, Harare local time display, a **Details / Reason** column showing who cancelled and why, and a 1-click **Mark Done** action (`POST /admin/salon/:id/appointment/:apptId/complete`).
+  - Optional cancellation reasons in WhatsApp (`CANCEL <id> [reason]`) for both clients and salon owners, forwarded to the other party and persisted in PostgreSQL (`controllers/client.js`, `controllers/admin.js`, `models/appointment.js`).
+  - Salon owner `DONE <id>` (or `COMPLETE <id>`) WhatsApp command to mark attended appointments as completed.
+
+### Fixed
+- Fixed `Upcoming` appointment counter on `/admin/salons` to count only active future bookings (excluding cancelled and expired appointments).
+
+---
+
 ## [1.4.3] - 2026-12-23
 
 ### Changed
@@ -130,7 +144,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-[Unreleased]: https://github.com/maronkoders/onTime/compare/v1.4.3...feat/baileys
+[Unreleased]: https://github.com/maronkoders/onTime/compare/v1.5.0...feat/baileys
+[1.5.0]: https://github.com/maronkoders/onTime/compare/v1.4.3...v1.5.0
 [1.4.3]: https://github.com/maronkoders/onTime/compare/v1.4.2...v1.4.3
 [1.4.2]: https://github.com/maronkoders/onTime/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/maronkoders/onTime/compare/v1.4.0...v1.4.1

@@ -116,26 +116,64 @@ async function findAllByClientPhone(clientPhone) {
   return result.rows;
 }
 
-async function cancel(id, tenantId) {
+async function cancel(id, tenantId, reason = null) {
+  const safeReason = reason && String(reason).trim() ? String(reason).trim().substring(0, 300) : 'Cancelled by salon';
   const result = await db.query(
     `UPDATE appointments
-     SET status = 'cancelled', payment_expires_at = NULL, updated_at = NOW()
+     SET status = 'cancelled',
+         payment_expires_at = NULL,
+         cancellation_reason = $3,
+         cancelled_by = 'salon',
+         cancelled_at = NOW(),
+         updated_at = NOW()
      WHERE id = $1 AND tenant_id = $2
        AND status IN ('confirmed', 'pending_payment', 'pending_approval')
      RETURNING *`,
-    [id, tenantId]
+    [id, tenantId, safeReason]
   );
   return result.rows[0] || null;
 }
 
-async function cancelByClient(id, clientPhone) {
+async function cancelByClient(id, clientPhone, reason = null) {
+  const safeReason = reason && String(reason).trim() ? String(reason).trim().substring(0, 300) : 'Cancelled by client';
   const result = await db.query(
     `UPDATE appointments
-     SET status = 'cancelled', payment_expires_at = NULL, updated_at = NOW()
+     SET status = 'cancelled',
+         payment_expires_at = NULL,
+         cancellation_reason = $3,
+         cancelled_by = 'client',
+         cancelled_at = NOW(),
+         updated_at = NOW()
      WHERE id = $1 AND client_phone = $2
        AND status IN ('confirmed', 'pending_payment', 'pending_approval')
      RETURNING *`,
-    [id, clientPhone]
+    [id, clientPhone, safeReason]
+  );
+  return result.rows[0] || null;
+}
+
+async function markCompleted(id, tenantId = null) {
+  if (tenantId) {
+    const result = await db.query(
+      `UPDATE appointments
+       SET status = 'completed',
+           completed_at = NOW(),
+           updated_at = NOW()
+       WHERE id = $1 AND tenant_id = $2
+         AND status = 'confirmed'
+       RETURNING *`,
+      [id, tenantId]
+    );
+    return result.rows[0] || null;
+  }
+  const result = await db.query(
+    `UPDATE appointments
+     SET status = 'completed',
+         completed_at = NOW(),
+         updated_at = NOW()
+     WHERE id = $1 AND status = 'confirmed'
+     RETURNING *`,
+    [id]
   );
   return result.rows[0] || null;
 }
@@ -290,17 +328,23 @@ async function approvePayment(appointmentId, tenantId) {
 }
 
 async function rejectPayment(appointmentId, tenantId, reason = null) {
+  const safeReason = reason && String(reason).trim()
+    ? String(reason).trim().substring(0, 300)
+    : 'Deposit payment not verified';
   const result = await db.query(
     `UPDATE appointments
      SET status = 'cancelled',
          rejection_reason = $3,
+         cancellation_reason = $4,
+         cancelled_by = 'salon',
+         cancelled_at = NOW(),
          payment_expires_at = NULL,
          updated_at = NOW()
      WHERE id = $1
        AND tenant_id = $2
        AND status IN ('pending_approval', 'pending_payment')
      RETURNING *`,
-    [appointmentId, tenantId, reason]
+    [appointmentId, tenantId, reason || null, `Payment rejected: ${safeReason}`]
   );
   return result.rows[0] || null;
 }
@@ -324,7 +368,11 @@ async function findPendingForTenant(tenantId) {
 async function expireStalePendingPayments() {
   const result = await db.query(
     `UPDATE appointments a
-     SET status = 'expired', updated_at = NOW()
+     SET status = 'expired',
+         cancellation_reason = 'Unpaid hold expired (no POP uploaded)',
+         cancelled_by = 'system',
+         cancelled_at = NOW(),
+         updated_at = NOW()
      FROM tenants t, services s
      WHERE a.tenant_id = t.id
        AND a.service_id = s.id
@@ -365,6 +413,7 @@ module.exports = {
   reschedule,
   cancel,
   cancelByClient,
+  markCompleted,
   getConfirmedForTenantOnDate,
   findConfirmedAppointmentsForDate,
 };

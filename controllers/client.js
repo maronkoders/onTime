@@ -622,9 +622,19 @@ async function handlePopSubmission(phone, body, media, pendingAppt) {
   const trimmed = (body || '').trim();
   const lower = trimmed.toLowerCase();
 
-  // Allow client to cancel their unpaid hold
+  // Allow client to cancel their unpaid hold (optional reason: "CANCEL Running late" or "CANCEL 12 Running late")
   if (lower === 'cancel' || lower === `cancel ${pendingAppt.id}` || lower.startsWith('cancel ')) {
-    await appointmentModel.cancelByClient(pendingAppt.id, phone);
+    let reason = '';
+    if (lower.startsWith('cancel ')) {
+      const rest = trimmed.substring('cancel'.length).trim();
+      const parts = rest.split(/\s+/);
+      if (parts[0] && parts[0].replace(/^#/, '') === String(pendingAppt.id)) {
+        reason = parts.slice(1).join(' ').trim();
+      } else {
+        reason = rest;
+      }
+    }
+    await appointmentModel.cancelByClient(pendingAppt.id, phone, reason || 'Cancelled by client before payment');
     await sessionService.clearSession(phone);
     return sendMessage(
       phone,
@@ -757,29 +767,33 @@ async function showClientAppointments(phone) {
 
   return sendMessage(
     phone,
-    `📋 *Your Upcoming Appointments*\n\n${lines.join('\n\n')}\n\nTo cancel, type *CANCEL <id>* (e.g., CANCEL ${appointments[0].id})`
+    `📋 *Your Upcoming Appointments*\n\n${lines.join('\n\n')}\n\nTo cancel, type *CANCEL <id> [reason]* (e.g., CANCEL ${appointments[0].id} Running late)`
   );
 }
 
-async function cancelClientAppointment(phone, idStr) {
-  const id = parseInt(idStr, 10);
+async function cancelClientAppointment(phone, rawArg) {
+  const parts = String(rawArg || '').trim().split(/\s+/).filter(Boolean);
+  const id = parseInt((parts[0] || '').replace(/^#/, ''), 10);
+  const reason = parts.slice(1).join(' ').trim();
+
   if (isNaN(id)) {
-    return sendMessage(phone, '❌ Please provide a valid appointment ID.\nUsage: *CANCEL <id>*');
+    return sendMessage(phone, '❌ Please provide a valid appointment ID.\nUsage: *CANCEL <id> [reason]*');
   }
 
-  const cancelled = await appointmentModel.cancelByClient(id, phone);
+  const cancelled = await appointmentModel.cancelByClient(id, phone, reason || null);
   if (!cancelled) {
     return sendMessage(phone, `❌ Appointment #${id} not found or already cancelled.`);
   }
 
-  // Notify salon owner
+  // Notify salon owner with reason if provided
   const apptDetails = await appointmentModel.findById(id);
   if (apptDetails) {
     const tenant = await tenantModel.findById(apptDetails.tenant_id);
     if (tenant) {
+      const reasonLine = reason ? `\n📝 Reason: ${reason}` : '';
       sendMessage(
         tenant.owner_phone,
-        `⚠️ *Appointment Cancelled*\n\nAppointment #${id} has been cancelled by the client (${apptDetails.client_name}).`
+        `⚠️ *Appointment Cancelled*\n\nAppointment #${id} has been cancelled by the client (${apptDetails.client_name}).${reasonLine}`
       ).catch((err) => logger.error(`Failed to notify salon of cancellation: ${err.message}`));
     }
   }

@@ -79,6 +79,11 @@ const migrations = [
     name: 'Short Setup Link Tokens',
     file: 'migration_setup_tokens.sql',
     description: 'Creates setup_tokens table for short 12-character /s/<token> links'
+  },
+  {
+    name: 'Appointment Lifecycle & Cancellation Reasons',
+    file: 'migration_appointment_lifecycle.sql',
+    description: 'Adds cancellation_reason, cancelled_by, cancelled_at, and completed_at to appointments'
   }
 ];
 

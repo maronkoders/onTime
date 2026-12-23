@@ -7,6 +7,7 @@ const serviceModel = require('../models/service');
 const subscriptionFeeModel = require('../models/subscriptionFee');
 const systemSettingsModel = require('../models/systemSettings');
 const superAdminModel = require('../models/superAdmin');
+const { toHarareTime, formatTime, formatDateLong } = require('../utils/time');
 const logger = require('../utils/logger');
 
 // Login page (GET)
@@ -278,6 +279,19 @@ router.post('/salon/:id/toggle-reminders', requireSuperAdmin, async (req, res) =
   }
 });
 
+// Mark a confirmed appointment as Done/Completed (protected)
+router.post('/salon/:id/appointment/:apptId/complete', requireSuperAdmin, async (req, res) => {
+  try {
+    const salonId = parseInt(req.params.id, 10);
+    const apptId = parseInt(req.params.apptId, 10);
+    await appointmentModel.markCompleted(apptId, salonId);
+    res.redirect(`/admin/salon/${salonId}`);
+  } catch (err) {
+    logger.error(`Mark appointment completed error: ${err.message}`);
+    res.status(500).send('Error updating appointment status');
+  }
+});
+
 async function getOverviewStats() {
   const tenants = await tenantModel.getAll();
   let subscriptionFees = [];
@@ -375,8 +389,14 @@ async function getAllSalonsWithStats() {
     const services = await serviceModel.findByTenant(tenant.id);
     const subscriptionStatus = tenantModel.getSubscriptionStatus(tenant);
     
+    const now = new Date();
     const totalAppointments = appointments.length;
-    const upcomingAppointments = appointments.filter(a => new Date(a.start_time) > new Date()).length;
+    const upcomingAppointments = appointments.filter((a) => {
+      if (new Date(a.start_time) <= now) return false;
+      if (a.status === 'confirmed' || a.status === 'pending_approval') return true;
+      if (a.status === 'pending_payment' && (!a.payment_expires_at || new Date(a.payment_expires_at) > now)) return true;
+      return false;
+    }).length;
     const totalServices = services.length;
     
     salons.push({
@@ -409,8 +429,8 @@ async function getSalonDetails(salonId) {
   const services = await serviceModel.findByTenant(salonId);
   const subscriptionStatus = tenantModel.getSubscriptionStatus(tenant);
   
-  // Sort appointments by date
-  appointments.sort((a, b) => new Date(a.start_time) - new Date(b.start_time));
+  // Sort appointments newest first so recent bookings show at the top
+  appointments.sort((a, b) => new Date(b.start_time) - new Date(a.start_time));
   
   return {
     ...tenant,
@@ -1113,19 +1133,133 @@ function getDashboardPage(salons) {
 </html>`;
 }
 
+function classifyAppointmentLifecycle(a, now) {
+  const startTime = new Date(a.start_time);
+  const endTime = a.end_time ? new Date(a.end_time) : startTime;
+  const depositAmt = Number(a.deposit_amount || 0);
+  const depositTag = depositAmt > 0 ? `$${depositAmt.toFixed(2)}` : '';
+  const isHoldExpired =
+    a.status === 'pending_payment' &&
+    a.payment_expires_at &&
+    new Date(a.payment_expires_at) <= now;
+
+  if (a.status === 'expired' || isHoldExpired) {
+    return {
+      key: 'expired',
+      badgesHtml: '<span class="badge badge-gray">Expired</span>',
+      detailsHtml: escapeHtml(a.cancellation_reason || 'Unpaid hold expired (no POP uploaded)'),
+      canMarkDone: false,
+    };
+  }
+
+  if (a.status === 'cancelled') {
+    const who = a.cancelled_by === 'client'
+      ? 'By Client'
+      : a.cancelled_by === 'salon'
+        ? 'By Salon'
+        : a.cancelled_by === 'admin'
+          ? 'By Admin'
+          : '';
+    const reason = a.cancellation_reason || a.rejection_reason || 'No reason provided';
+    const prefix = who ? `<strong>${who}:</strong> ` : '';
+    return {
+      key: 'cancelled',
+      badgesHtml: '<span class="badge badge-red">Cancelled</span>',
+      detailsHtml: `${prefix}${escapeHtml(reason)}`,
+      canMarkDone: false,
+    };
+  }
+
+  if (a.status === 'pending_payment') {
+    let holdNote = 'Awaiting Proof of Payment';
+    if (a.payment_expires_at) {
+      const hExp = toHarareTime(a.payment_expires_at);
+      holdNote = `Awaiting POP (hold until ${formatTime(hExp)})`;
+    }
+    return {
+      key: 'reserved',
+      badgesHtml: '<span class="badge badge-amber">Reserved</span>',
+      detailsHtml: `${depositTag ? `<strong>Deposit ${depositTag}</strong> · ` : ''}${escapeHtml(holdNote)}`,
+      canMarkDone: false,
+    };
+  }
+
+  if (a.status === 'pending_approval') {
+    const popNote = a.pop_reference ? `POP: ${a.pop_reference.substring(0, 80)}` : 'POP uploaded — awaiting owner approval';
+    return {
+      key: 'pop_review',
+      badgesHtml: '<span class="badge badge-amber">Reserved</span> <span class="badge badge-blue">POP Review</span>',
+      detailsHtml: `${depositTag ? `<strong>Deposit ${depositTag}</strong> · ` : ''}${escapeHtml(popNote)}`,
+      canMarkDone: false,
+    };
+  }
+
+  if (a.status === 'completed' || (a.status === 'confirmed' && endTime <= now)) {
+    const paidBadge = a.payment_verified_at ? ' <span class="badge badge-teal">Payment Approved</span>' : '';
+    const note = a.status === 'completed'
+      ? 'Attended (marked done)'
+      : 'Completed (appointment time passed)';
+    return {
+      key: 'done',
+      badgesHtml: `<span class="badge badge-purple">Done</span>${paidBadge}`,
+      detailsHtml: `${depositTag && a.payment_verified_at ? `<strong>Deposit ${depositTag}</strong> · ` : ''}${note}`,
+      canMarkDone: false,
+    };
+  }
+
+  // Confirmed and upcoming
+  if (a.payment_verified_at) {
+    return {
+      key: 'payment_approved',
+      badgesHtml: '<span class="badge badge-teal">Payment Approved</span> <span class="badge badge-green">Upcoming</span>',
+      detailsHtml: depositTag ? `<strong>Deposit ${depositTag} verified</strong>` : 'Deposit verified',
+      canMarkDone: true,
+    };
+  }
+
+  return {
+    key: 'upcoming',
+    badgesHtml: '<span class="badge badge-green">Upcoming</span>',
+    detailsHtml: 'Confirmed (no deposit required)',
+    canMarkDone: true,
+  };
+}
+
 function getSalonDetailPage(salon) {
+  const now = new Date();
+  const statusCounts = {
+    all: salon.appointments.length,
+    reserved: 0,
+    pop_review: 0,
+    payment_approved: 0,
+    upcoming: 0,
+    done: 0,
+    cancelled: 0,
+    expired: 0,
+  };
+
   const appointmentRows = salon.appointments.map(a => {
-    const date = new Date(a.start_time);
-    const isUpcoming = date > new Date();
+    const hTime = toHarareTime(a.start_time);
+    const dateStr = hTime.toISOString().split('T')[0];
+    const timeStr = formatTime(hTime);
+    const info = classifyAppointmentLifecycle(a, now);
+    if (statusCounts[info.key] !== undefined) {
+      statusCounts[info.key]++;
+    }
+    const actionHtml = info.canMarkDone
+      ? `<form method="POST" action="/admin/salon/${salon.id}/appointment/${a.id}/complete" style="display:inline;"><button type="submit" class="btn-mini-done">Mark Done</button></form>`
+      : '<span style="color:#94a3b8;font-size:12px;">—</span>';
     return `
-    <tr>
-      <td>#${a.id}</td>
+    <tr class="appt-row" data-status="${info.key}">
+      <td><strong>#${a.id}</strong></td>
       <td>${escapeHtml(a.client_name)}</td>
       <td>${escapeHtml(a.client_phone)}</td>
-      <td>${escapeHtml(a.service_name)}</td>
-      <td>${date.toLocaleDateString()}</td>
-      <td>${date.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</td>
-      <td><span class="badge ${isUpcoming ? 'badge-green' : ''}">${isUpcoming ? 'Upcoming' : 'Past'}</span></td>
+      <td>${escapeHtml(a.service_name || 'Service')}</td>
+      <td>${formatDateLong(dateStr)}</td>
+      <td>${timeStr}</td>
+      <td><div class="status-stack">${info.badgesHtml}</div></td>
+      <td class="reason-cell">${info.detailsHtml}</td>
+      <td>${actionHtml}</td>
     </tr>
   `}).join('');
   
@@ -1446,6 +1580,19 @@ function getSalonDetailPage(salon) {
       gap: 10px;
       align-items: center;
     }
+    .badge-amber { background: #fef3c7; color: #92400e; }
+    .badge-blue { background: #dbeafe; color: #1e40af; }
+    .badge-teal { background: #ccfbf1; color: #115e59; }
+    .badge-purple { background: #ede9fe; color: #5b21b6; }
+    .badge-gray { background: #e2e8f0; color: #475569; }
+    .status-stack { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+    .reason-cell { font-size: 13px; color: #475569; max-width: 260px; line-height: 1.4; }
+    .filter-bar { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 24px; border-bottom: 1px solid #e2e8f0; background: #f8fafc; }
+    .filter-pill { border: 1px solid #cbd5e1; background: #fff; color: #334155; border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+    .filter-pill:hover { border-color: #6366f1; color: #4f46e5; }
+    .filter-pill.active { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+    .btn-mini-done { background: #ede9fe; color: #5b21b6; border: 1px solid #c4b5fd; border-radius: 6px; padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .btn-mini-done:hover { background: #5b21b6; color: #fff; }
     .input-group {
       display: flex;
       align-items: center;
@@ -1642,6 +1789,17 @@ function getSalonDetailPage(salon) {
         <h3>📅 Appointments (${salon.appointments.length})</h3>
       </div>
       ${salon.appointments.length > 0 ? `
+      <div class="filter-bar">
+        <button type="button" class="filter-pill active" onclick="filterAppts('all', this)">All (${statusCounts.all})</button>
+        <button type="button" class="filter-pill" onclick="filterAppts('reserved', this)">Reserved (${statusCounts.reserved})</button>
+        <button type="button" class="filter-pill" onclick="filterAppts('pop_review', this)">POP Review (${statusCounts.pop_review})</button>
+        <button type="button" class="filter-pill" onclick="filterAppts('payment_approved', this)">Payment Approved (${statusCounts.payment_approved})</button>
+        <button type="button" class="filter-pill" onclick="filterAppts('upcoming', this)">Upcoming (${statusCounts.upcoming})</button>
+        <button type="button" class="filter-pill" onclick="filterAppts('done', this)">Done (${statusCounts.done})</button>
+        <button type="button" class="filter-pill" onclick="filterAppts('cancelled', this)">Cancelled (${statusCounts.cancelled})</button>
+        <button type="button" class="filter-pill" onclick="filterAppts('expired', this)">Expired (${statusCounts.expired})</button>
+      </div>
+      <div style="overflow-x:auto;">
       <table>
         <thead>
           <tr>
@@ -1652,12 +1810,15 @@ function getSalonDetailPage(salon) {
             <th>Date</th>
             <th>Time</th>
             <th>Status</th>
+            <th>Details / Reason</th>
+            <th>Action</th>
           </tr>
         </thead>
         <tbody>
           ${appointmentRows}
         </tbody>
       </table>
+      </div>
       ` : `<div class="empty-state">No appointments yet</div>`}
     </div>
     
@@ -1690,6 +1851,19 @@ function getSalonDetailPage(salon) {
       </div>
     </div>
   </div>
+  <script>
+    function filterAppts(status, btn) {
+      document.querySelectorAll('.filter-pill').forEach(function(p) { p.classList.remove('active'); });
+      if (btn) btn.classList.add('active');
+      document.querySelectorAll('.appt-row').forEach(function(row) {
+        if (status === 'all' || row.getAttribute('data-status') === status) {
+          row.style.display = '';
+        } else {
+          row.style.display = 'none';
+        }
+      });
+    }
+  </script>
 </body>
 </html>`;
 }
