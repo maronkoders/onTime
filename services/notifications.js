@@ -6,16 +6,24 @@ const { todayHarare, toHarareTime, formatTime, formatDateLong, HARARE_OFFSET_HOU
 const logger = require('../utils/logger');
 
 function startDailyNotifications() {
-  // Run daily at 12:00 Harare time (Africa/Harare, UTC+2)
-  cron.schedule('0 12 * * *', async () => {
-    logger.info('Running daily appointment notifications...');
+  // Owner daily schedule: 05:00 Harare time (Africa/Harare, UTC+2).
+  // The explicit timezone makes this independent of the server's clock/TZ (Render runs in UTC).
+  cron.schedule('0 5 * * *', async () => {
+    logger.info('Running daily owner schedule notifications (05:00 Africa/Harare)...');
     await sendDailySchedules();
+  }, {
+    timezone: 'Africa/Harare',
+  });
+
+  // Client day-before reminders stay at 12:00 Harare time so clients are not messaged at dawn.
+  cron.schedule('0 12 * * *', async () => {
+    logger.info('Running client appointment reminders (12:00 Africa/Harare)...');
     await sendClientReminders();
   }, {
     timezone: 'Africa/Harare',
   });
 
-  logger.info('Daily notification cron job scheduled (12:00 Africa/Harare)');
+  logger.info('Daily notification cron jobs scheduled (owner schedule 05:00, client reminders 12:00 Africa/Harare)');
 }
 
 async function sendDailySchedules() {
@@ -60,14 +68,14 @@ async function sendDailySchedules() {
 
         let message;
         if (appointments.length === 0) {
-          message = `📋 *${tenant.name}* - Daily Schedule\n\nNo appointments scheduled for today (${harareDateStr}).\n\nShare your booking link with clients to get more bookings!`;
+          message = `📋 *${tenant.name}* - Daily Schedule\n\nNo appointments scheduled for today.\n\nShare your booking link with clients to get more bookings!`;
         } else {
           const lines = appointments.map((a, i) => {
             const hTime = toHarareTime(a.start_time);
             const time = formatTime(hTime);
             return `${i + 1}. ${time} - ${a.service_name || 'Service'} (${a.client_name})`;
           });
-          message = `📋 *${tenant.name}* - Today's Appointments (${harareDateStr})\n\n${lines.join('\n')}\n\nTotal: ${appointments.length} appointment(s)`;
+          message = `📋 *${tenant.name}* - Today's Appointments\n\n${lines.join('\n')}\n\nTotal: ${appointments.length} appointment(s)`;
         }
 
         await sendMessage(tenant.owner_phone, message);

@@ -121,7 +121,7 @@ All migrations run automatically on startup via `scripts/migrate-all.js` (non-bl
 
 | Job | File | Schedule | Action |
 | :--- | :--- | :--- | :--- |
-| **Daily Schedule Digest** | `services/notifications.js` | `0 10 * * *` *(intended 12:00 Harare; see Section 7 timezone note)* | Sends every salon owner a list of today's appointments (even if 0) |
+| **Daily Schedule Digest** | `services/notifications.js` | `0 5 * * *` *(05:00 Africa/Harare)* | Sends every salon owner a list of today's appointments (even if 0) |
 | **Client Day-Before Reminders** | `services/notifications.js` | Same daily trigger | Sends tomorrow's appointment reminder to every confirmed client (unless tenant disabled `send_customer_reminders`) |
 | **Subscription Expiry Alerts** | `services/subscriptionReminder.js` | `0 9 * * *` (`Africa/Harare`) | Messages salon owners whose trial/paid plan expires within 7 days (max once every 24h) |
 | **Session Garbage Collector** | `services/session.js` | Every 5 minutes (`setInterval`) | Purges expired in-memory conversation sessions (30-minute TTL) |
@@ -205,7 +205,7 @@ Meta bills **per delivered message** based on the **recipient's country code** (
 | :--- | :--- | :--- | :--- |
 | **User-Initiated (Inbound)** | Client/owner messages sent *to* OnTime | **$0.0000** | Always 100% free |
 | **Service (Free-Form Reply)** | Bot replies inside the 24-hour Customer Service Window (booking steps, menus, admin commands) | **$0.0040** / delivered msg | First **1,000 service msgs/month** per phone number are **FREE** ($4.00/mo value); charged from #1,001 onward |
-| **Utility (Template)** | Booking alerts to owner, day-before client reminders, daily 12:00 schedules, 7-day subscription expiry alerts | **$0.0040** / delivered msg *(drops to $0.0038 above 100k/mo)* | None (charged from msg #1, both inside and outside the 24h window) |
+| **Utility (Template)** | Booking alerts to owner, day-before client reminders, daily 05:00 schedules, 7-day subscription expiry alerts | **$0.0040** / delivered msg *(drops to $0.0038 above 100k/mo)* | None (charged from msg #1, both inside and outside the 24h window) |
 | **Authentication (Template)** | OTP / verification codes *(not used by OnTime)* | **$0.0040** / delivered msg | None |
 | **Marketing (Template)** | Promos / broadcasts *(not used by OnTime — **avoid!**)* | **$0.0225** / delivered msg *(5.6x more expensive!)* | None |
 | **Meta Monthly Platform Fee** | Direct Cloud API hosting by Meta | **$0.00 / month** | Free (no BSP subscription needed) |
@@ -230,7 +230,7 @@ Counting the exact `sendMessage()` calls in `controllers/client.js`, `controller
 #### B. Fixed Monthly Operational Messages per Salon
 | Source | Category | Messages / Salon / Month |
 | :--- | :--- | :--- |
-| Daily schedule digest at 12:00 (`sendDailySchedules`) | Outbound **Utility** | 30 *(sent even on 0-booking days today)* |
+| Daily schedule digest at 05:00 (`sendDailySchedules`) | Outbound **Utility** | 30 *(sent even on 0-booking days today)* |
 | 7-day subscription expiry reminders (`subscriptionReminder.js`) | Outbound **Utility** | ~4 avg *(up to 7 if owner waits until expiry)* |
 | Owner dashboard commands (`today`, `services`, `hours`, `link`, etc.) | Outbound Service | ~20 *(+ ~20 inbound)* |
 | **Total Fixed Operational / Salon / Month** | **20 Service + 34 Utility** | **~54 outbound msgs / salon / month** |
@@ -312,6 +312,6 @@ Before scaling past 10 paying salons on the official WhatsApp Business API, addr
 - [x] **Gate `/simulator` Behind Non-Production Check:** Mounted `/simulator` only when `NODE_ENV !== 'production'` in `server.js`.
 - [x] **Rotate/Remove Hardcoded Super Admin Seed Password:** `scripts/migrate-all.js` now reads `SUPER_ADMIN_USERNAME` and `SUPER_ADMIN_PASSWORD` from env vars (and warns in production if unset).
 - [x] **Update Hardcoded Subscription Prices to $10/Month:** Updated `controllers/admin.js`, `controllers/client.js`, `services/subscriptionReminder.js`, `sql/schema.sql`, and `sql/migration_subscription_fees.sql` to $10/mo plans read dynamically from `subscription_fees`.
-- [x] **Fix Daily Notification Cron Timezone Mismatch:** Updated `services/notifications.js` to `0 12 * * *` with `{ timezone: 'Africa/Harare' }`.
+- [x] **Fix Daily Notification Cron Timezone Mismatch:** Updated `services/notifications.js` to `0 5 * * *` (owner digest) and `0 12 * * *` (client reminders) with `{ timezone: 'Africa/Harare' }`.
 - [ ] **Clean Up Temporary PDF Files:** `controllers/admin.js` writes PDF exports to `temp/` without deleting old files or uploading them as WhatsApp document media. Either stream PDFs directly to Meta's Media API (`POST /<PHONE_NUMBER_ID>/media`) or delete temp files after sending.
 - [x] **Protect `/qr` & `/whatsapp/qr` Endpoints:** Protected `/qr`, `/whatsapp/qr`, and `/whatsapp/status` with `requireSuperAdmin` middleware in `server.js`.

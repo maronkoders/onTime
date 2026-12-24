@@ -18,6 +18,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.5.2] - 2026-12-24
+
+### Fixed
+- **Owner daily schedule now arrives at 05:00 Zimbabwe time**: The digest cron in `services/notifications.js` was hard-coded to `0 12 * * *` (so it arrived at 12:00 regardless of the intended time). It now runs at `0 5 * * *` with an explicit `Africa/Harare` timezone, independent of the server's UTC clock.
+- Client day-before reminders were split into their own `12:00` `Africa/Harare` job so clients are not messaged at 05:00.
+
+### Changed
+- Removed the raw `YYYY-MM-DD` date from the owner daily schedule message (now simply "Today's Appointments" / "No appointments scheduled for today.").
+
+---
+
 ## [1.5.1] - 2026-12-23
 
 ### Added
