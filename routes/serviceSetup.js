@@ -3,6 +3,7 @@ const router = express.Router();
 const db = require('../config/db');
 const tenantModel = require('../models/tenant');
 const serviceModel = require('../models/service');
+const serviceProviderTypeModel = require('../models/serviceProviderType');
 const { sendMessage } = require('../services/whatsapp');
 const { verifySetupToken } = require('../services/serviceImporter');
 const { generateBookingLink } = require('../utils/helpers');
@@ -46,15 +47,19 @@ function renderExpiredPage() {
 </html>`;
 }
 
-function renderEditorPage({ tenant, services, token, bookingLink }) {
+function renderEditorPage({ tenant, services, token, bookingLink, providerBehavior = 'standard' }) {
+  const safeProviderBehavior = providerBehavior === 'barber_variations' ? 'barber_variations' : 'standard';
+  const isBarberVariations = safeProviderBehavior === 'barber_variations';
   const initialServices = services.length > 0
     ? services.map((s) => ({
         id: s.id,
         name: s.name,
         price: Number(s.price),
         duration_minutes: Number(s.duration_minutes),
+        service_group: s.service_group || null,
+        variation_name: s.variation_name || null,
       }))
-    : [{ id: null, name: '', price: '', duration_minutes: 60 }];
+    : [{ id: null, name: '', price: '', duration_minutes: 60, service_group: null, variation_name: null }];
 
   const depositConfig = {
     depositRequired: Boolean(tenant.deposit_required),
@@ -145,6 +150,22 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
       margin-bottom: 8px;
     }
     .service-num { font-size: 12px; font-weight: 700; color: #54656f; }
+    .group-item { border-left: 4px solid #008069; }
+    .variation-list { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+    .variation-item {
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 12px;
+      background: #fff;
+    }
+    .variation-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+    .variation-num { font-size: 12px; font-weight: 700; color: #334155; }
+    .add-variation-btn { width: 100%; margin-top: 10px; }
     .del-btn {
       background: #fee2e2;
       color: #b91c1c;
@@ -252,11 +273,12 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
     <form id="servicesForm" onsubmit="event.preventDefault(); saveAll();">
       <div class="card">
         <div class="card-title">
-          <span>Your Services</span>
+          <span>${isBarberVariations ? 'Service Groups & Variations' : 'Your Services'}</span>
           <span id="countBadge" class="badge">0 services</span>
         </div>
+        ${isBarberVariations ? '<p class="subhint">Group services like <b>English Cut</b>, then add each bookable variation (Plain, Dye, Tinted) with its own price and duration. Clients will see each variation as a separate service.</p>' : ''}
         <div id="servicesList"></div>
-        <button type="button" class="btn btn-outline" onclick="addRow(true)">+ Add Another Service</button>
+        <button type="button" class="btn btn-outline" onclick="addRow(true)">${isBarberVariations ? '+ Add Service Group' : '+ Add Another Service'}</button>
       </div>
 
       <div class="card">
@@ -330,6 +352,9 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
     const WA_SHARE_URL = "https://wa.me/?text=${shareText}";
     let items = ${initialServicesJson};
     const depositCfg = ${depositConfigJson};
+    const PROVIDER_BEHAVIOR = ${JSON.stringify(safeProviderBehavior)};
+    const IS_BARBER_VARIATIONS = PROVIDER_BEHAVIOR === 'barber_variations';
+    let groups = IS_BARBER_VARIATIONS ? buildGroups(items) : [];
 
     function showBanner(type, html) {
       const el = document.getElementById('banner');
@@ -375,11 +400,113 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
       }
     }
 
+    function updateCountBadge(count) {
+      document.getElementById('countBadge').textContent = count + (count === 1 ? ' service' : ' services');
+    }
+
+    function splitBookableName(name) {
+      const value = String(name || '');
+      const em = value.indexOf(' — ');
+      if (em > 0) return { group: value.slice(0, em).trim(), variation: value.slice(em + 3).trim() };
+      const en = value.indexOf(' – ');
+      if (en > 0) return { group: value.slice(0, en).trim(), variation: value.slice(en + 3).trim() };
+      return { group: value, variation: '' };
+    }
+
+    function deriveGroupFields(s) {
+      if (s.service_group || s.variation_name) {
+        return { group: s.service_group || '', variation: s.variation_name || '' };
+      }
+      return splitBookableName(s.name);
+    }
+
+    function blankVariation() {
+      return { id: null, label: '', price: '', duration_minutes: 60 };
+    }
+
+    function newGroup() {
+      return { key: 'group-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7), name: '', variations: [blankVariation()] };
+    }
+
+    function buildGroups(rows) {
+      const map = new Map();
+      (rows || []).forEach(s => {
+        const fields = deriveGroupFields(s);
+        const groupName = String(fields.group || s.name || '').trim();
+        const key = groupName.toLowerCase();
+        if (!map.has(key)) {
+          map.set(key, { key, name: groupName, variations: [] });
+        }
+        map.get(key).variations.push({
+          id: s.id || null,
+          label: String(fields.variation || '').trim(),
+          price: s.price,
+          duration_minutes: s.duration_minutes,
+        });
+      });
+      const result = Array.from(map.values());
+      return result.length > 0 ? result : [newGroup()];
+    }
+
+    function renderBarberList(focusLast) {
+      const container = document.getElementById('servicesList');
+      const total = groups.reduce((sum, g) => sum + (g.variations ? g.variations.length : 0), 0);
+      updateCountBadge(total);
+
+      container.innerHTML = groups.map((g, gi) => \`
+        <div class="service-item group-item">
+          <div class="service-header">
+            <span class="service-num">Service Group #\${gi + 1}</span>
+            \${groups.length > 1 ? '<button type="button" class="del-btn" onclick="removeGroup(' + gi + ')">Remove Group</button>' : ''}
+          </div>
+          <div class="field">
+            <label>Base Service Name</label>
+            <input type="text" id="group-name-\${gi}" placeholder="e.g., English Cut" value="\${escapeAttr(g.name)}" oninput="groups[\${gi}].name = this.value" required />
+          </div>
+          <p class="subhint" style="margin: 2px 0 10px;">Add each bookable option below — for example Plain, Dye, and Tinted.</p>
+          <div class="variation-list">
+            \${g.variations.map((v, vi) => \`
+              <div class="variation-item">
+                <div class="variation-header">
+                  <span class="variation-num">Variation #\${vi + 1}</span>
+                  \${g.variations.length > 1 ? '<button type="button" class="del-btn" onclick="removeVariation(' + gi + ',' + vi + ')">Remove</button>' : ''}
+                </div>
+                <div class="field">
+                  <label>Variation / Add-on</label>
+                  <input type="text" id="var-label-\${gi}-\${vi}" placeholder="e.g., Plain, Dye, Tinted" value="\${escapeAttr(v.label)}" oninput="groups[\${gi}].variations[\${vi}].label = this.value" />
+                </div>
+                <div class="row-2">
+                  <div class="field">
+                    <label>Price (USD $)</label>
+                    <input type="number" step="0.01" min="0" max="10000" placeholder="15" value="\${escapeAttr(v.price)}" oninput="groups[\${gi}].variations[\${vi}].price = this.value" required />
+                  </div>
+                  <div class="field">
+                    <label>Duration (minutes)</label>
+                    <input type="number" step="5" min="5" max="480" placeholder="60" value="\${escapeAttr(v.duration_minutes)}" oninput="groups[\${gi}].variations[\${vi}].duration_minutes = this.value" required />
+                  </div>
+                </div>
+              </div>
+            \`).join('')}
+          </div>
+          <button type="button" class="btn btn-outline add-variation-btn" onclick="addVariation(\${gi})">+ Add Variation</button>
+        </div>
+      \`).join('');
+
+      if (focusLast && groups.length > 0) {
+        const lastInput = document.getElementById('group-name-' + (groups.length - 1));
+        if (lastInput) lastInput.focus();
+      }
+    }
+
     function renderList(focusLast) {
+      if (IS_BARBER_VARIATIONS) {
+        return renderBarberList(focusLast);
+      }
+
       const container = document.getElementById('servicesList');
       const filledCount = items.filter(i => String(i.name || '').trim().length > 0).length;
       const displayCount = filledCount || items.length;
-      document.getElementById('countBadge').textContent = displayCount + (displayCount === 1 ? ' service' : ' services');
+      updateCountBadge(displayCount);
 
       container.innerHTML = items.map((s, i) => \`
         <div class="service-item">
@@ -411,6 +538,10 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
     }
 
     function addRow(shouldFocus) {
+      if (IS_BARBER_VARIATIONS) {
+        groups.push(newGroup());
+        return renderList(!!shouldFocus);
+      }
       items.push({ id: null, name: '', price: '', duration_minutes: 60 });
       renderList(!!shouldFocus);
     }
@@ -423,6 +554,40 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
       renderList(false);
     }
 
+    function addGroup(shouldFocus) {
+      groups.push(newGroup());
+      renderList(!!shouldFocus);
+    }
+
+    function removeGroup(idx) {
+      groups.splice(idx, 1);
+      if (groups.length === 0) {
+        groups.push(newGroup());
+      }
+      renderList(false);
+    }
+
+    function addVariation(groupIdx) {
+      const group = groups[groupIdx];
+      if (!group) return;
+      group.variations.push(blankVariation());
+      renderList(false);
+      const lastIdx = group.variations.length - 1;
+      const input = document.getElementById('var-label-' + groupIdx + '-' + lastIdx);
+      if (input) input.focus();
+    }
+
+    function removeVariation(groupIdx, variationIdx) {
+      const group = groups[groupIdx];
+      if (!group) return;
+      if (group.variations.length <= 1) {
+        group.variations[0] = blankVariation();
+      } else {
+        group.variations.splice(variationIdx, 1);
+      }
+      renderList(false);
+    }
+
     function copyBookingLink() {
       if (navigator.clipboard) {
         navigator.clipboard.writeText(BOOKING_LINK).then(() => {
@@ -431,15 +596,81 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
       }
     }
 
+    function collectBarberServices() {
+      const services = [];
+      const seenNames = new Set();
+
+      for (let gi = 0; gi < groups.length; gi++) {
+        const group = groups[gi];
+        const base = String(group.name || '').trim();
+        if (base.length < 2) {
+          return { error: 'Service group #' + (gi + 1) + ' needs a base service name (at least 2 characters).' };
+        }
+        if (!group.variations || group.variations.length === 0) {
+          return { error: 'Service group "' + base + '" needs at least one variation.' };
+        }
+
+        const seenLabels = new Set();
+        for (let vi = 0; vi < group.variations.length; vi++) {
+          const variation = group.variations[vi];
+          const label = String(variation.label || '').trim();
+          if (label.length > 100) {
+            return { error: 'Variation name in "' + base + '" is too long.' };
+          }
+          if (group.variations.length > 1 && label.length === 0) {
+            return { error: 'Add a variation name (e.g., Plain, Dye, Tinted) for every option in "' + base + '".' };
+          }
+          if (label) {
+            const labelKey = label.toLowerCase();
+            if (seenLabels.has(labelKey)) {
+              return { error: 'Duplicate variation "' + label + '" in "' + base + '".' };
+            }
+            seenLabels.add(labelKey);
+          }
+
+          const name = label ? base + ' — ' + label : base;
+          if (name.length > 200) {
+            return { error: 'Service name "' + name + '" is too long.' };
+          }
+          const nameKey = name.toLowerCase();
+          if (seenNames.has(nameKey)) {
+            return { error: 'Duplicate service "' + name + '".' };
+          }
+          seenNames.add(nameKey);
+
+          services.push({
+            id: variation.id || null,
+            name,
+            price: variation.price === '' || variation.price === null || variation.price === undefined ? NaN : Number(variation.price),
+            duration_minutes: Math.round(Number(variation.duration_minutes || 60)),
+            service_group: base,
+            variation_name: label || null,
+          });
+        }
+      }
+
+      return { services };
+    }
+
     async function saveAll() {
-      const clean = items
-        .map(s => ({
-          id: s.id || null,
-          name: String(s.name || '').trim(),
-          price: s.price === '' || s.price === null || s.price === undefined ? NaN : Number(s.price),
-          duration_minutes: Math.round(Number(s.duration_minutes || 60)),
-        }))
-        .filter(s => s.name.length > 0);
+      let clean;
+      if (IS_BARBER_VARIATIONS) {
+        const collected = collectBarberServices();
+        if (collected.error) {
+          showBanner('error', collected.error);
+          return;
+        }
+        clean = collected.services;
+      } else {
+        clean = items
+          .map(s => ({
+            id: s.id || null,
+            name: String(s.name || '').trim(),
+            price: s.price === '' || s.price === null || s.price === undefined ? NaN : Number(s.price),
+            duration_minutes: Math.round(Number(s.duration_minutes || 60)),
+          }))
+          .filter(s => s.name.length > 0);
+      }
 
       if (clean.length === 0) {
         showBanner('error', 'Please fill in at least one service before saving.');
@@ -508,6 +739,9 @@ function renderEditorPage({ tenant, services, token, bookingLink }) {
         if (!res.ok) throw new Error(data.error || 'Failed to save changes');
 
         items = data.services && data.services.length > 0 ? data.services : clean;
+        if (IS_BARBER_VARIATIONS) {
+          groups = buildGroups(items);
+        }
         renderList(false);
 
         const depStatus = deposit.depositRequired
@@ -568,7 +802,12 @@ async function requireValidSetupToken(req, res, next) {
 router.get('/:token', requireValidSetupToken, async (req, res) => {
   try {
     const tenant = req.setupTenant;
-    const services = await serviceModel.findByTenant(tenant.id);
+    const [services, providerType] = await Promise.all([
+      serviceModel.findByTenant(tenant.id),
+      tenant.service_provider_type_id
+        ? serviceProviderTypeModel.findById(tenant.service_provider_type_id).catch(() => null)
+        : Promise.resolve(null),
+    ]);
     const bookingLink = generateBookingLink(process.env.BOT_PHONE_NUMBER, tenant.booking_code);
 
     res.send(
@@ -577,6 +816,7 @@ router.get('/:token', requireValidSetupToken, async (req, res) => {
         services,
         token: req.params.token,
         bookingLink,
+        providerBehavior: providerType?.behavior || 'standard',
       })
     );
   } catch (err) {
@@ -610,6 +850,14 @@ router.post('/:token/save', requireValidSetupToken, async (req, res) => {
     }
     if (!Number.isFinite(duration) || duration < 5 || duration > 480) {
       return res.status(400).json({ error: `Invalid duration for "${name}" (must be 5-480 min)` });
+    }
+    const serviceGroup = s.service_group ? String(s.service_group).trim() : null;
+    const variationName = s.variation_name ? String(s.variation_name).trim() : null;
+    if (serviceGroup && serviceGroup.length > 200) {
+      return res.status(400).json({ error: `Service group is too long for "${name}"` });
+    }
+    if (variationName && variationName.length > 100) {
+      return res.status(400).json({ error: `Variation name is too long for "${name}"` });
     }
   }
 
@@ -647,18 +895,20 @@ router.post('/:token/save', requireValidSetupToken, async (req, res) => {
       const name = String(s.name).trim();
       const price = Number(s.price);
       const duration = Math.round(Number(s.duration_minutes));
+      const serviceGroup = s.service_group ? String(s.service_group).trim() : null;
+      const variationName = s.variation_name ? String(s.variation_name).trim() : null;
       const existingId = s.id ? Number(s.id) : null;
 
       if (existingId && existingById.has(existingId)) {
         submittedIds.add(existingId);
         await client.query(
-          'UPDATE services SET name = $1, duration_minutes = $2, price = $3 WHERE id = $4 AND tenant_id = $5',
-          [name, duration, price, existingId, tenant.id]
+          'UPDATE services SET name = $1, duration_minutes = $2, price = $3, service_group = $4, variation_name = $5 WHERE id = $6 AND tenant_id = $7',
+          [name, duration, price, serviceGroup, variationName, existingId, tenant.id]
         );
       } else {
         const ins = await client.query(
-          'INSERT INTO services (tenant_id, name, duration_minutes, price) VALUES ($1, $2, $3, $4) RETURNING id',
-          [tenant.id, name, duration, price]
+          'INSERT INTO services (tenant_id, name, duration_minutes, price, service_group, variation_name) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
+          [tenant.id, name, duration, price, serviceGroup, variationName]
         );
         submittedIds.add(Number(ins.rows[0].id));
       }
@@ -736,6 +986,8 @@ router.post('/:token/save', requireValidSetupToken, async (req, res) => {
         name: s.name,
         price: Number(s.price),
         duration_minutes: Number(s.duration_minutes),
+        service_group: s.service_group || null,
+        variation_name: s.variation_name || null,
       })),
       keptDueToBookings,
     });

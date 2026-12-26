@@ -85,6 +85,11 @@ const migrations = [
     name: 'Appointment Lifecycle & Cancellation Reasons',
     file: 'migration_appointment_lifecycle.sql',
     description: 'Adds cancellation_reason, cancelled_by, cancelled_at, and completed_at to appointments'
+  },
+  {
+    name: 'Service Provider Types & Barber Service Variations',
+    file: 'migration_service_provider_types.sql',
+    description: 'Adds admin-managed service provider types, tenant assignment, and service grouping metadata'
   }
 ];
 

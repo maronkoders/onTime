@@ -619,6 +619,7 @@ async function handleConfirmation(phone, body, session) {
 }
 
 async function handlePopSubmission(phone, body, media, pendingAppt) {
+  const appointmentPhone = pendingAppt.client_phone || phone;
   const trimmed = (body || '').trim();
   const lower = trimmed.toLowerCase();
 
@@ -634,7 +635,7 @@ async function handlePopSubmission(phone, body, media, pendingAppt) {
         reason = rest;
       }
     }
-    await appointmentModel.cancelByClient(pendingAppt.id, phone, reason || 'Cancelled by client before payment');
+    await appointmentModel.cancelByClient(pendingAppt.id, appointmentPhone, reason || 'Cancelled by client before payment');
     await sessionService.clearSession(phone);
     return sendMessage(
       phone,
@@ -673,7 +674,7 @@ async function handlePopSubmission(phone, body, media, pendingAppt) {
     ? (trimmed || `[${media.type === 'document' ? 'PDF' : 'Image'} Proof of Payment]`)
     : trimmed.substring(0, 500);
 
-  const updated = await appointmentModel.submitProofOfPayment(pendingAppt.id, phone, popReference);
+  const updated = await appointmentModel.submitProofOfPayment(pendingAppt.id, appointmentPhone, popReference);
   if (!updated) {
     await sessionService.clearSession(phone);
     return sendMessage(

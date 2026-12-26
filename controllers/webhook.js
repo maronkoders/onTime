@@ -29,13 +29,31 @@ async function handleIncoming(req, res) {
   }
 }
 
-async function routeMessage(phone, body = '', media = null) {
+async function routeMessage(phone, body = '', media = null, phoneAliases = []) {
   const safeBody = (body || '').trim();
   const lowerBody = safeBody.toLowerCase();
 
   // Get existing session
   let session = await sessionService.getSession(phone);
+  let sessionPhone = phone;
 
+  if (!session) {
+    for (const alias of phoneAliases) {
+      if (!alias || alias === phone) continue;
+      const aliasSession = await sessionService.getSession(alias);
+      if (aliasSession) {
+        session = aliasSession;
+        sessionPhone = alias;
+        break;
+      }
+    }
+  }
+
+  if (session && sessionPhone !== phone) {
+    logger.info(`Migrating WhatsApp session from ${sessionPhone} to canonical phone ${phone}`);
+    await sessionService.setSession(phone, session);
+    await sessionService.clearSession(sessionPhone);
+  }
   // Check if user is a salon owner
   const tenant = await tenantModel.findByPhone(phone);
 
@@ -67,7 +85,14 @@ async function routeMessage(phone, body = '', media = null) {
   // --- Check if client has an active pending_payment booking awaiting Proof of Payment ---
   // Checked BEFORE session TTL so clients who take >30 min to pay can still upload POP seamlessly
   if (!tenant && lowerBody !== 'my appointment' && lowerBody !== 'my appointments') {
-    const pendingPaymentAppt = await appointmentModel.findPendingPaymentByClientPhone(phone);
+    let pendingPaymentAppt = await appointmentModel.findPendingPaymentByClientPhone(phone);
+    if (!pendingPaymentAppt) {
+      for (const alias of phoneAliases) {
+        if (!alias || alias === phone) continue;
+        pendingPaymentAppt = await appointmentModel.findPendingPaymentByClientPhone(alias);
+        if (pendingPaymentAppt) break;
+      }
+    }
     if (pendingPaymentAppt) {
       return clientController.handlePopSubmission(phone, safeBody, media, pendingPaymentAppt);
     }
@@ -80,6 +105,7 @@ async function routeMessage(phone, body = '', media = null) {
       'awaiting_salon_name',
       'awaiting_location',
       'awaiting_working_hours',
+      'awaiting_service_provider_type',
       'awaiting_first_service_name',
       'awaiting_first_service_duration',
       'awaiting_first_service_price',

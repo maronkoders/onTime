@@ -3,6 +3,7 @@ const subscriptionModel = require('../models/subscription');
 const subscriptionFeeModel = require('../models/subscriptionFee');
 const systemSettingsModel = require('../models/systemSettings');
 const serviceModel = require('../models/service');
+const serviceProviderTypeModel = require('../models/serviceProviderType');
 const appointmentModel = require('../models/appointment');
 const sessionService = require('../services/session');
 const { sendMessage } = require('../services/whatsapp');
@@ -316,6 +317,8 @@ async function handleRegistrationState(phone, body, session) {
       return handleLocation(phone, body, session);
     case 'awaiting_working_hours':
       return handleWorkingHours(phone, body, session);
+    case 'awaiting_service_provider_type':
+      return handleServiceProviderType(phone, body, session);
     case 'awaiting_first_service_name':
       return handleFirstServiceName(phone, body, session);
     case 'awaiting_first_service_duration':
@@ -342,6 +345,15 @@ async function handleSalonName(phone, body, session) {
     return sendMessage(phone, `❌ Sorry, the salon name "${name}" is already registered. Please choose a different name.\n_Type *BACK* to cancel_`);
   }
 
+  const providerTypes = await serviceProviderTypeModel.getActive().catch(() => []);
+  if (providerTypes.length > 0) {
+    await sessionService.updateSession(phone, {
+      state: 'awaiting_service_provider_type',
+      context: { salon_name: name, prev_state: 'awaiting_salon_name' },
+    });
+    return sendProviderTypePrompt(phone, providerTypes, `Great! *${name}* it is.`);
+  }
+
   await sessionService.updateSession(phone, {
     state: 'awaiting_location',
     context: { salon_name: name, prev_state: 'awaiting_salon_name' },
@@ -352,7 +364,8 @@ async function handleSalonName(phone, body, session) {
 async function handleLocation(phone, body, session) {
   const location = body.trim();
   if (location.length < 3) {
-    return sendMessage(phone, 'Please provide a valid location.\n_Type *BACK* to change your salon name_');
+    const backTarget = session.context.service_provider_type_id ? 'service provider type' : 'salon name';
+    return sendMessage(phone, `Please provide a valid location.\n_Type *BACK* to change your ${backTarget}_`);
   }
   await sessionService.updateSession(phone, {
     state: 'awaiting_working_hours',
@@ -387,6 +400,67 @@ async function handleWorkingHours(phone, body, session) {
   return sendMessage(
     phone,
     `⏰ Working hours set!\n\nNow let's add your first *service* to finish registration (you'll get a simple web form link right after to add all your other services fast!).\n\nWhat is your first service name? (e.g., "Haircut")\n_Type *BACK* to change your working hours_`
+  );
+}
+
+function formatProviderTypeList(providerTypes) {
+  return providerTypes.map((type, index) => `${index + 1}️⃣ *${type.name}*`).join('\n');
+}
+
+async function sendProviderTypePrompt(phone, providerTypes, intro = '') {
+  const prefix = intro ? `${intro}\n\n` : '';
+  return sendMessage(
+    phone,
+    `${prefix}🧭 What type of service provider are you?\n\n${formatProviderTypeList(providerTypes)}\n\nReply with the *number* or type the provider name.\n_Type *BACK* to change your salon name_`
+  );
+}
+
+async function handleServiceProviderType(phone, body, session) {
+  const input = body.trim();
+  const providerTypes = await serviceProviderTypeModel.getActive();
+  if (providerTypes.length === 0) {
+    await sessionService.updateSession(phone, {
+      state: 'awaiting_location',
+      context: { ...session.context, prev_state: 'awaiting_salon_name' },
+    });
+    return sendMessage(
+      phone,
+      `Great! *${session.context.salon_name || 'your salon'}* it is.\n\nNow, what is your *location*? (e.g., "123 Main St, Harare")\n_Type *BACK* to change your salon name_`
+    );
+  }
+
+  const num = parseInt(input, 10);
+  let selected = null;
+  if (!isNaN(num) && num >= 1 && num <= providerTypes.length) {
+    selected = providerTypes[num - 1];
+  } else {
+    const lowerInput = input.toLowerCase();
+    selected = providerTypes.find((type) =>
+      type.name.toLowerCase() === lowerInput || type.slug === lowerInput
+    ) || null;
+  }
+
+  if (!selected) {
+    return sendProviderTypePrompt(
+      phone,
+      providerTypes,
+      `Please choose one of the service provider types below.`
+    );
+  }
+
+  await sessionService.updateSession(phone, {
+    state: 'awaiting_location',
+    context: {
+      ...session.context,
+      service_provider_type_id: selected.id,
+      service_provider_type_name: selected.name,
+      prev_state: 'awaiting_service_provider_type',
+    },
+  });
+
+  return sendMessage(
+    phone,
+    `✅ Service provider type set to *${selected.name}*.\n\nNow, what is your *location*? (e.g., "123 Main St, Harare")\n_Type *BACK* to change your service provider type_`
   );
 }
 
@@ -437,6 +511,7 @@ async function completeSalonRegistration(phone, session, servicesToCreate, { fin
       ownerPhone: phone,
       bookingCode,
       workingHours: ctx.working_hours,
+      serviceProviderTypeId: ctx.service_provider_type_id || null,
     });
 
     for (const s of servicesToCreate) {
@@ -633,18 +708,52 @@ async function handleRegistrationGoBack(phone, session) {
     }
     case 'awaiting_location': {
       const salonName = session.context.salon_name || 'your salon';
+      const locationBackState = session.context.service_provider_type_id
+        ? 'awaiting_service_provider_type'
+        : 'awaiting_salon_name';
+      const locationBackLabel = session.context.service_provider_type_id ? 'service provider type' : 'salon name';
+      await sessionService.updateSession(phone, {
+        state: 'awaiting_location',
+        context: { ...session.context, prev_state: locationBackState },
+      });
       return sendMessage(
         phone,
-        `Going back...\n\nGreat! *${salonName}* it is.\n\nNow, what is your *location*? (e.g., "123 Main St, Harare")\n_Type *BACK* to change your salon name_`
+        `Going back...\n\nGreat! *${salonName}* it is.\n\nNow, what is your *location*? (e.g., "123 Main St, Harare")\n_Type *BACK* to change your ${locationBackLabel}_`
       );
     }
     case 'awaiting_working_hours': {
+      await sessionService.updateSession(phone, {
+        state: 'awaiting_working_hours',
+        context: { ...session.context, prev_state: 'awaiting_location' },
+      });
       return sendMessage(
         phone,
         `Going back...\n\n📍 Location set!\n\nNow set your *working hours*. You can:\n\n1️⃣ Type *DEFAULT* to use:\nMon-Sat: 09:00-17:00, Sun: closed\n\n2️⃣ Or type custom hours like:\nmon-fri 08:00-18:00, sat 09:00-14:00, sun closed\n_Type *BACK* to change your location_`
       );
     }
+    case 'awaiting_service_provider_type': {
+      const providerTypes = await serviceProviderTypeModel.getActive().catch(() => []);
+      if (providerTypes.length === 0) {
+        await sessionService.updateSession(phone, {
+          state: 'awaiting_salon_name',
+          context: { salon_name: session.context.salon_name },
+        });
+        return sendMessage(
+          phone,
+          `Going back...\n\n🎉 Let's set up your salon. What is your *salon name*?`
+        );
+      }
+      await sessionService.updateSession(phone, {
+        state: 'awaiting_service_provider_type',
+        context: { ...session.context, prev_state: 'awaiting_salon_name' },
+      });
+      return sendProviderTypePrompt(phone, providerTypes, 'Going back...');
+    }
     case 'awaiting_first_service_name': {
+      await sessionService.updateSession(phone, {
+        state: 'awaiting_first_service_name',
+        context: { ...session.context, prev_state: 'awaiting_working_hours' },
+      });
       return sendMessage(
         phone,
         `Going back...\n\nWhat is your first *service name*? (e.g., "Haircut")\n_Type *BACK* to change your working hours_`
@@ -652,6 +761,10 @@ async function handleRegistrationGoBack(phone, session) {
     }
     case 'awaiting_first_service_duration': {
       const serviceName = session.context.temp_service_name || 'this service';
+      await sessionService.updateSession(phone, {
+        state: 'awaiting_first_service_duration',
+        context: { ...session.context, prev_state: 'awaiting_first_service_name' },
+      });
       return sendMessage(
         phone,
         `Going back...\n\nHow long does *${serviceName}* take? (in minutes, e.g., "30")\n_Type *BACK* to change the service name_`

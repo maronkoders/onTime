@@ -13,12 +13,12 @@ async function findById(id) {
   return result.rows[0] || null;
 }
 
-async function create({ tenantId, name, durationMinutes, price }) {
+async function create({ tenantId, name, durationMinutes, price, serviceGroup = null, variationName = null }) {
   const result = await db.query(
-    `INSERT INTO services (tenant_id, name, duration_minutes, price)
-     VALUES ($1, $2, $3, $4)
+    `INSERT INTO services (tenant_id, name, duration_minutes, price, service_group, variation_name)
+     VALUES ($1, $2, $3, $4, $5, $6)
      RETURNING *`,
-    [tenantId, name, durationMinutes, price]
+    [tenantId, name, durationMinutes, price, serviceGroup, variationName]
   );
   return result.rows[0];
 }
@@ -39,7 +39,7 @@ async function removeByName(name, tenantId) {
   return result.rows[0] || null;
 }
 
-async function update(id, tenantId, { name, durationMinutes, price }) {
+async function update(id, tenantId, { name, durationMinutes, price, serviceGroup, variationName }) {
   // Build dynamic query based on provided fields
   const updates = [];
   const values = [];
@@ -56,6 +56,14 @@ async function update(id, tenantId, { name, durationMinutes, price }) {
   if (price !== undefined) {
     updates.push(`price = $${paramCount++}`);
     values.push(price);
+  }
+  if (serviceGroup !== undefined) {
+    updates.push(`service_group = $${paramCount++}`);
+    values.push(serviceGroup);
+  }
+  if (variationName !== undefined) {
+    updates.push(`variation_name = $${paramCount++}`);
+    values.push(variationName);
   }
   
   if (updates.length === 0) {

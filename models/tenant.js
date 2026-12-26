@@ -15,12 +15,12 @@ async function findById(id) {
   return result.rows[0] || null;
 }
 
-async function create({ name, location, ownerPhone, bookingCode, workingHours }) {
+async function create({ name, location, ownerPhone, bookingCode, workingHours, serviceProviderTypeId = null }) {
   const result = await db.query(
-    `INSERT INTO tenants (name, location, owner_phone, booking_code, working_hours)
-     VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO tenants (name, location, owner_phone, booking_code, working_hours, service_provider_type_id)
+     VALUES ($1, $2, $3, $4, $5, $6)
      RETURNING *`,
-    [name, location, ownerPhone, bookingCode, JSON.stringify(workingHours)]
+    [name, location, ownerPhone, bookingCode, JSON.stringify(workingHours), serviceProviderTypeId]
   );
   return result.rows[0];
 }
@@ -204,6 +204,14 @@ async function updateCustomerRemindersSetting(tenantId, enabled) {
   return result.rows[0];
 }
 
+async function updateServiceProviderType(tenantId, serviceProviderTypeId) {
+  const result = await db.query(
+    'UPDATE tenants SET service_provider_type_id = $1 WHERE id = $2 RETURNING *',
+    [serviceProviderTypeId, tenantId]
+  );
+  return result.rows[0] || null;
+}
+
 module.exports = {
   DEFAULT_DEPOSIT_POLICY,
   findByPhone,
@@ -220,6 +228,7 @@ module.exports = {
   extendTrial,
   activateSubscription,
   updateCustomerRemindersSetting,
+  updateServiceProviderType,
   calculateRequiredDeposit,
   updateDepositSettings,
 };

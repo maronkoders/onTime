@@ -9,7 +9,6 @@
 const pino = require('pino');
 const qrcodeTerminal = require('qrcode-terminal');
 const logger = require('../utils/logger');
-const { normalizePhone } = require('../utils/helpers');
 const messageEmitter = require('./messageEmitter');
 const { usePostgresAuthState, clearPostgresAuthState } = require('./baileysAuthPostgres');
 
@@ -26,6 +25,47 @@ function extractPhoneFromJid(rawId) {
   if (!rawId) return null;
   const digits = String(rawId).split('@')[0].split(':')[0].replace(/[^\d]/g, '');
   return digits ? `+${digits}` : null;
+}
+
+function isLidJid(jid) {
+  return typeof jid === 'string' && jid.endsWith('@lid');
+}
+
+function isPnJid(jid) {
+  return typeof jid === 'string' && (
+    jid.endsWith('@s.whatsapp.net') ||
+    jid.endsWith('@c.us') ||
+    jid.endsWith('@hosted')
+  );
+}
+
+async function resolveInboundPhone(msg) {
+  const remoteJid = msg?.key?.remoteJid || '';
+  const remoteJidAlt = msg?.key?.remoteJidAlt || '';
+
+  if (isPnJid(remoteJid)) {
+    return extractPhoneFromJid(remoteJid);
+  }
+
+  if (isPnJid(remoteJidAlt)) {
+    return extractPhoneFromJid(remoteJidAlt);
+  }
+
+  if (isLidJid(remoteJid)) {
+    try {
+      const lidMapping = sock?.signalRepository?.lidMapping;
+      const pnJid = lidMapping?.getPNForLID
+        ? await lidMapping.getPNForLID(remoteJid)
+        : null;
+      if (pnJid) {
+        return extractPhoneFromJid(pnJid);
+      }
+    } catch (err) {
+      logger.warn(`Failed resolving LID ${remoteJid} to phone number: ${err.message}`);
+    }
+  }
+
+  return extractPhoneFromJid(remoteJid);
 }
 
 // Map normalized phone (+263...) -> original JID (@s.whatsapp.net or @lid) for accurate replies
@@ -206,14 +246,19 @@ async function connectSocket() {
           const mediaMeta = extractMediaMeta(msg.message);
           if (!body && !mediaMeta) continue;
 
-          // Prefer phone JID (remoteJidAlt when remoteJid is @lid in Baileys v7)
-          const phoneSourceJid =
-            remoteJid.endsWith('@lid') && msg.key.remoteJidAlt
-              ? msg.key.remoteJidAlt
-              : remoteJid;
-
-          const phone = normalizePhone(phoneSourceJid);
+          const phone = await resolveInboundPhone(msg);
+          if (!phone) {
+            logger.warn(`Skipping Baileys message with unresolvable sender JID: ${remoteJid}`);
+            continue;
+          }
+          const remoteJidAlt = msg.key.remoteJidAlt || '';
           pendingReplies.set(phone, remoteJid);
+          const phoneAliases = [...new Set(
+            [remoteJid, remoteJidAlt]
+              .map(extractPhoneFromJid)
+              .filter(Boolean)
+              .filter(alias => alias !== phone)
+          )];
 
           let media = null;
           if (mediaMeta) {
@@ -240,7 +285,8 @@ async function connectSocket() {
           }
 
           logger.info(
-            `Baileys incoming ${media ? `[${media.type}] ` : ''}message from ${phone} (jid: ${remoteJid}): ${body || '[media]'}`
+            `Baileys incoming ${media ? `[${media.type}] ` : ''}message from ${phone} ` +
+            `(jid: ${remoteJid}${remoteJidAlt ? `, alt: ${remoteJidAlt}` : ''}, mode: ${msg.key.addressingMode || 'unknown'}): ${body || '[media]'}`
           );
 
           messageEmitter.emit('incoming', {
@@ -250,7 +296,7 @@ async function connectSocket() {
           });
 
           if (messageHandler) {
-            await messageHandler(phone, body, media);
+            await messageHandler(phone, body, media, phoneAliases);
           }
         } catch (err) {
           logger.error(`Error handling Baileys message: ${err.message}`, { stack: err.stack });

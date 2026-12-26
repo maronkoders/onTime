@@ -5,10 +5,48 @@ const tenantModel = require('../models/tenant');
 const appointmentModel = require('../models/appointment');
 const serviceModel = require('../models/service');
 const subscriptionFeeModel = require('../models/subscriptionFee');
+const serviceProviderTypeModel = require('../models/serviceProviderType');
 const systemSettingsModel = require('../models/systemSettings');
 const superAdminModel = require('../models/superAdmin');
 const { toHarareTime, formatTime, formatDateLong } = require('../utils/time');
 const logger = require('../utils/logger');
+
+async function loadSettingsData() {
+  let subscriptionFees = [];
+  let trialPeriodDays = systemSettingsModel.DEFAULT_TRIAL_PERIOD_DAYS;
+  let serviceProviderTypes = [];
+  const [feesResult, trialResult, typesResult] = await Promise.allSettled([
+    subscriptionFeeModel.getAll(),
+    systemSettingsModel.getTrialPeriodDays(),
+    serviceProviderTypeModel.getAll(),
+  ]);
+  if (feesResult.status === 'fulfilled') {
+    subscriptionFees = feesResult.value;
+  } else {
+    logger.warn(`Could not load subscription fees: ${feesResult.reason?.message}`);
+  }
+  if (trialResult.status === 'fulfilled') {
+    trialPeriodDays = trialResult.value;
+  } else {
+    logger.warn(`Could not load trial period: ${trialResult.reason?.message}`);
+  }
+  if (typesResult.status === 'fulfilled') {
+    serviceProviderTypes = typesResult.value;
+  } else {
+    logger.warn(`Could not load service provider types: ${typesResult.reason?.message}`);
+  }
+  return { subscriptionFees, trialPeriodDays, serviceProviderTypes };
+}
+
+async function renderSettingsPage(req, res, { error = null, success = null } = {}) {
+  const data = await loadSettingsData();
+  res.send(getSettingsPage({
+    ...data,
+    username: req.session.username,
+    error,
+    success,
+  }));
+}
 
 // Login page (GET)
 router.get('/login', (req, res) => {
@@ -81,15 +119,7 @@ router.get('/subscriptions', requireSuperAdmin, async (req, res) => {
 // Settings page (protected)
 router.get('/settings', requireSuperAdmin, async (req, res) => {
   try {
-    let subscriptionFees = [];
-    let trialPeriodDays = systemSettingsModel.DEFAULT_TRIAL_PERIOD_DAYS;
-    try {
-      subscriptionFees = await subscriptionFeeModel.getAll();
-      trialPeriodDays = await systemSettingsModel.getTrialPeriodDays();
-    } catch (err) {
-      logger.warn(`Could not load settings: ${err.message}`);
-    }
-    res.send(getSettingsPage(subscriptionFees, trialPeriodDays, req.session.username));
+    await renderSettingsPage(req, res);
   } catch (err) {
     logger.error(`Settings error: ${err.message}`);
     res.status(500).send('Error loading settings');
@@ -104,23 +134,23 @@ router.post('/settings/update-password', requireSuperAdmin, async (req, res) => 
     // Verify current password
     const isCurrentValid = await authenticateSuperAdmin(req.session.username, currentPassword);
     if (!isCurrentValid) {
-      return res.send(getSettingsPage([], req.session.username, 'Current password is incorrect'));
+      return renderSettingsPage(req, res, { error: 'Current password is incorrect' });
     }
     
     // Verify password match
     if (newPassword !== confirmPassword) {
-      return res.send(getSettingsPage([], req.session.username, 'New passwords do not match'));
+      return renderSettingsPage(req, res, { error: 'New passwords do not match' });
     }
     
     // Password strength check
     if (newPassword.length < 6) {
-      return res.send(getSettingsPage([], req.session.username, 'Password must be at least 6 characters'));
+      return renderSettingsPage(req, res, { error: 'Password must be at least 6 characters' });
     }
     
     // Update hashed password in database
     await superAdminModel.updatePassword(req.session.username, newPassword);
     
-    res.send(getSettingsPage([], req.session.username, null, 'Password updated successfully'));
+    return renderSettingsPage(req, res, { success: 'Password updated successfully' });
   } catch (err) {
     logger.error(`Update password error: ${err.message}`);
     res.status(500).send('Error updating password');
@@ -181,15 +211,7 @@ router.post('/settings/trial-period', requireSuperAdmin, async (req, res) => {
     const daysNum = parseInt(days, 10);
     
     if (isNaN(daysNum) || daysNum < 1) {
-      let subscriptionFees = [];
-      let trialPeriodDays = systemSettingsModel.DEFAULT_TRIAL_PERIOD_DAYS;
-      try {
-        subscriptionFees = await subscriptionFeeModel.getAll();
-        trialPeriodDays = await systemSettingsModel.getTrialPeriodDays();
-      } catch (err) {
-        logger.warn(`Could not load settings: ${err.message}`);
-      }
-      return res.send(getSettingsPage(subscriptionFees, trialPeriodDays, req.session.username, 'Trial period must be at least 1 day'));
+      return renderSettingsPage(req, res, { error: 'Trial period must be at least 1 day' });
     }
     
     await systemSettingsModel.setTrialPeriodDays(daysNum);
@@ -197,6 +219,51 @@ router.post('/settings/trial-period', requireSuperAdmin, async (req, res) => {
   } catch (err) {
     logger.error(`Update trial period error: ${err.message}`);
     res.status(500).send('Error updating trial period');
+  }
+});
+
+// Create service provider type
+router.post('/settings/service-provider-types', requireSuperAdmin, async (req, res) => {
+  try {
+    await serviceProviderTypeModel.create({
+      name: req.body.name,
+      behavior: req.body.behavior,
+      isActive: req.body.isActive === 'true' || req.body.isActive === true,
+      sortOrder: req.body.sortOrder,
+    });
+    res.redirect('/admin/settings');
+  } catch (err) {
+    logger.error(`Create service provider type error: ${err.message}`);
+    return renderSettingsPage(req, res, { error: err.message || 'Error creating service provider type' });
+  }
+});
+
+// Update service provider type
+router.post('/settings/service-provider-types/:id/update', requireSuperAdmin, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    await serviceProviderTypeModel.update(id, {
+      name: req.body.name,
+      behavior: req.body.behavior,
+      isActive: req.body.isActive === 'true' || req.body.isActive === true,
+      sortOrder: req.body.sortOrder,
+    });
+    res.redirect('/admin/settings');
+  } catch (err) {
+    logger.error(`Update service provider type error: ${err.message}`);
+    return renderSettingsPage(req, res, { error: err.message || 'Error updating service provider type' });
+  }
+});
+
+// Delete service provider type
+router.post('/settings/service-provider-types/:id/delete', requireSuperAdmin, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    await serviceProviderTypeModel.remove(id);
+    res.redirect('/admin/settings');
+  } catch (err) {
+    logger.error(`Delete service provider type error: ${err.message}`);
+    return renderSettingsPage(req, res, { error: err.message || 'Error deleting service provider type' });
   }
 });
 
@@ -208,6 +275,10 @@ router.get('/salon/:id', requireSuperAdmin, async (req, res) => {
     if (!salon) {
       return res.status(404).send('Salon not found');
     }
+    salon.serviceProviderTypes = await serviceProviderTypeModel.getAll().catch(() => []);
+    salon.currentServiceProviderType = salon.service_provider_type_id
+      ? await serviceProviderTypeModel.findById(salon.service_provider_type_id).catch(() => null)
+      : null;
     res.send(getSalonDetailPage(salon));
   } catch (err) {
     logger.error(`Salon detail error: ${err.message}`);
@@ -276,6 +347,25 @@ router.post('/salon/:id/toggle-reminders', requireSuperAdmin, async (req, res) =
   } catch (err) {
     logger.error(`Toggle customer reminders error: ${err.message}`);
     res.status(500).send('Error updating customer reminders setting');
+  }
+});
+
+// Update salon service provider type (protected)
+router.post('/salon/:id/service-provider-type', requireSuperAdmin, async (req, res) => {
+  try {
+    const salonId = parseInt(req.params.id, 10);
+    const typeId = req.body.serviceProviderTypeId ? parseInt(req.body.serviceProviderTypeId, 10) : null;
+    if (typeId) {
+      const type = await serviceProviderTypeModel.findById(typeId);
+      if (!type) {
+        return res.status(400).send('Service provider type not found');
+      }
+    }
+    await tenantModel.updateServiceProviderType(salonId, typeId);
+    res.redirect(`/admin/salon/${salonId}`);
+  } catch (err) {
+    logger.error(`Update service provider type error: ${err.message}`);
+    res.status(500).send('Error updating service provider type');
   }
 });
 
@@ -1286,6 +1376,10 @@ function getSalonDetailPage(salon) {
   
   // Management buttons
   const isActive = salon.is_active !== false;
+  const providerTypeOptions = (salon.serviceProviderTypes || [])
+    .filter((type) => type.is_active || type.id === salon.service_provider_type_id)
+    .map((type) => `<option value="${type.id}" ${type.id === salon.service_provider_type_id ? 'selected' : ''}>${escapeHtml(type.name)}${type.is_active ? '' : ' (inactive)'}</option>`)
+    .join('');
   const toggleButton = isActive 
     ? `<form method="POST" action="/admin/salon/${salon.id}/deactivate" style="display:inline;"><button type="submit" class="btn btn-danger">Deactivate Account</button></form>`
     : `<form method="POST" action="/admin/salon/${salon.id}/activate" style="display:inline;"><button type="submit" class="btn btn-success">Activate Account</button></form>`;
@@ -1580,6 +1674,28 @@ function getSalonDetailPage(salon) {
       gap: 10px;
       align-items: center;
     }
+    .provider-type-form {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    .provider-type-form select {
+      flex: 1;
+      height: 38px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #f8fafc;
+      padding: 0 10px;
+      font-size: 14px;
+      font-family: inherit;
+      color: #1e293b;
+    }
+    .provider-type-form select:focus {
+      outline: none;
+      border-color: #6366f1;
+      box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.15);
+      background: #ffffff;
+    }
     .badge-amber { background: #fef3c7; color: #92400e; }
     .badge-blue { background: #dbeafe; color: #1e40af; }
     .badge-teal { background: #ccfbf1; color: #115e59; }
@@ -1672,6 +1788,7 @@ function getSalonDetailPage(salon) {
         <span>📍 ${escapeHtml(salon.location || 'N/A')}</span>
         <span>📱 ${salon.owner_phone}</span>
         <span>🔖 ${salon.booking_code}</span>
+        <span>🧭 ${escapeHtml(salon.currentServiceProviderType?.name || 'Provider type not set')}</span>
         <span>📅 Created ${formatDate(salon.created_at)}</span>
       </div>
       <div class="status-badge ${statusInfo.valid ? 'status-active' : 'status-expired'}">
@@ -1744,6 +1861,22 @@ function getSalonDetailPage(salon) {
                   </div>
                   <span class="switch-text"><strong>${salon.send_customer_reminders !== false ? 'Enabled' : 'Disabled'}</strong></span>
                 </label>
+              </form>
+            </div>
+          </div>
+
+          <!-- Service Provider Type Card -->
+          <div class="account-card">
+            <div class="card-icon" style="background: #ccfbf1; color: #0f766e;">🧭</div>
+            <div class="card-content">
+              <h4>Service Provider Type</h4>
+              <p>Controls the service setup style used on the salon's web editor link.</p>
+              <form method="POST" action="/admin/salon/${salon.id}/service-provider-type" class="provider-type-form">
+                <select name="serviceProviderTypeId">
+                  <option value="">Not set</option>
+                  ${providerTypeOptions}
+                </select>
+                <button type="submit" class="btn-premium btn-extend">Save</button>
               </form>
             </div>
           </div>
@@ -2406,7 +2539,14 @@ function getSubscriptionsPage(salons, activeTab, username) {
 </html>`;
 }
 
-function getSettingsPage(subscriptionFees, trialPeriodDays, username, error = null, success = null) {
+function getSettingsPage({
+  subscriptionFees = [],
+  trialPeriodDays = systemSettingsModel.DEFAULT_TRIAL_PERIOD_DAYS,
+  serviceProviderTypes = [],
+  username = '',
+  error = null,
+  success = null,
+} = {}) {
   const feeRows = subscriptionFees.map(fee => `
     <tr>
       <td><strong>${escapeHtml(fee.name)}</strong></td>
@@ -2416,6 +2556,30 @@ function getSettingsPage(subscriptionFees, trialPeriodDays, username, error = nu
       <td>
         <button onclick="openEditModal(${fee.id}, '${escapeHtml(fee.name)}', ${fee.duration_days}, ${fee.price}, '${escapeHtml(fee.description || '')}')" class="btn btn-sm btn-primary">Edit</button>
         <form method="POST" action="/admin/settings/subscription-fees/${fee.id}/delete" style="display: inline;" onsubmit="return confirm('Are you sure you want to delete this plan?');">
+          <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+        </form>
+      </td>
+    </tr>
+  `).join('');
+
+  const behaviorLabels = {
+    standard: 'Standard service list',
+    barber_variations: 'Grouped variations (barber)',
+  };
+  const providerTypeRows = serviceProviderTypes.map(type => `
+    <tr>
+      <td><strong>${escapeHtml(type.name)}</strong></td>
+      <td>${behaviorLabels[type.behavior] || escapeHtml(type.behavior)}</td>
+      <td>${type.is_active ? '<span class="badge" style="background:#d1fae5;color:#047857;">Active</span>' : '<span class="badge" style="background:#e2e8f0;color:#475569;">Inactive</span>'}</td>
+      <td>${type.sort_order || 0}</td>
+      <td>
+        <button type="button" class="btn btn-sm btn-primary" onclick="openProviderTypeModal(this)"
+          data-id="${type.id}"
+          data-name="${escapeHtml(type.name)}"
+          data-behavior="${escapeHtml(type.behavior)}"
+          data-active="${type.is_active ? 'true' : 'false'}"
+          data-sort="${type.sort_order || 0}">Edit</button>
+        <form method="POST" action="/admin/settings/service-provider-types/${type.id}/delete" style="display: inline;" onsubmit="return confirm('Delete this service provider type? Salons using it must be reassigned first.');">
           <button type="submit" class="btn btn-sm btn-danger">Delete</button>
         </form>
       </td>
@@ -2798,6 +2962,63 @@ function getSettingsPage(subscriptionFees, trialPeriodDays, username, error = nu
       
       <div class="settings-card full-width">
         <div class="card-header">
+          <h3>🧭 Service Provider Types</h3>
+        </div>
+        <div class="card-body">
+          <p style="color: #64748b; font-size: 14px; margin-bottom: 16px;">
+            These types appear during salon registration and control the service setup page style.
+            Use <strong>Grouped variations (barber)</strong> for providers like barbers who offer the same base service with different add-ons.
+          </p>
+          <table style="margin-bottom: 24px;">
+            <thead>
+              <tr>
+                <th>Provider Type</th>
+                <th>Setup Style</th>
+                <th>Status</th>
+                <th>Order</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${serviceProviderTypes.length > 0 ? providerTypeRows : '<tr><td colspan="5" style="text-align: center;">No service provider types yet</td></tr>'}
+            </tbody>
+          </table>
+
+          <h4 style="font-size: 16px; color: #333; margin-bottom: 16px;">Add New Provider Type</h4>
+          <form method="POST" action="/admin/settings/service-provider-types" id="providerTypeForm">
+            <div class="form-row">
+              <div class="form-group">
+                <label for="providerTypeName">Provider Type Name</label>
+                <input type="text" id="providerTypeName" name="name" placeholder="e.g., Nail Technician" required>
+                <div id="providerTypeName-msg" class="validation-msg">Provider type name is required</div>
+              </div>
+              <div class="form-group">
+                <label for="providerTypeBehavior">Setup Style</label>
+                <select id="providerTypeBehavior" name="behavior">
+                  <option value="standard">Standard service list</option>
+                  <option value="barber_variations">Grouped variations (barber)</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="providerTypeSort">Display Order</label>
+                <input type="number" id="providerTypeSort" name="sortOrder" value="0" min="0">
+              </div>
+              <div class="form-group" style="display:flex;align-items:flex-end;padding-bottom:8px;">
+                <label style="display:flex;align-items:center;gap:8px;margin:0;">
+                  <input type="checkbox" name="isActive" value="true" checked style="width:auto;">
+                  Active for new registrations
+                </label>
+              </div>
+            </div>
+            <button type="submit" id="providerTypeBtn" class="btn btn-success">Add Provider Type</button>
+          </form>
+        </div>
+      </div>
+
+      <div class="settings-card full-width">
+        <div class="card-header">
           <h3>💳 Subscription Plans</h3>
         </div>
         <div class="card-body">
@@ -2881,6 +3102,45 @@ function getSettingsPage(subscriptionFees, trialPeriodDays, username, error = nu
       </form>
     </div>
   </div>
+
+  <!-- Service Provider Type Edit Modal -->
+  <div id="providerTypeModal" class="modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>Edit Service Provider Type</h3>
+      </div>
+      <form id="providerTypeEditForm" method="POST" action="">
+        <div class="form-group">
+          <label for="editProviderTypeName">Provider Type Name</label>
+          <input type="text" id="editProviderTypeName" name="name" required>
+          <div id="editProviderTypeName-msg" class="validation-msg">Provider type name is required</div>
+        </div>
+        <div class="form-group">
+          <label for="editProviderTypeBehavior">Setup Style</label>
+          <select id="editProviderTypeBehavior" name="behavior">
+            <option value="standard">Standard service list</option>
+            <option value="barber_variations">Grouped variations (barber)</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="editProviderTypeSort">Display Order</label>
+            <input type="number" id="editProviderTypeSort" name="sortOrder" min="0">
+          </div>
+          <div class="form-group" style="display:flex;align-items:flex-end;padding-bottom:8px;">
+            <label style="display:flex;align-items:center;gap:8px;margin:0;">
+              <input type="checkbox" id="editProviderTypeActive" name="isActive" value="true">
+              Active for new registrations
+            </label>
+          </div>
+        </div>
+        <div style="display: flex; gap: 12px;">
+          <button type="submit" id="providerTypeEditBtn" class="btn btn-primary">Save Changes</button>
+          <button type="button" onclick="closeProviderTypeModal()" class="btn" style="background: #e5e7eb; color: #374151;">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
   
   <script>
     function togglePass(id, el) {
@@ -2903,6 +3163,25 @@ function getSettingsPage(subscriptionFees, trialPeriodDays, username, error = nu
     function closeEditModal() {
       document.getElementById('editModal').classList.remove('active');
     }
+
+    function openProviderTypeModal(btn) {
+      const form = document.getElementById('providerTypeEditForm');
+      form.action = '/admin/settings/service-provider-types/' + btn.dataset.id + '/update';
+      document.getElementById('editProviderTypeName').value = btn.dataset.name || '';
+      document.getElementById('editProviderTypeBehavior').value = btn.dataset.behavior || 'standard';
+      document.getElementById('editProviderTypeSort').value = btn.dataset.sort || 0;
+      document.getElementById('editProviderTypeActive').checked = btn.dataset.active === 'true';
+      document.getElementById('providerTypeModal').classList.add('active');
+      validateProviderTypeEditForm();
+    }
+
+    function closeProviderTypeModal() {
+      document.getElementById('providerTypeModal').classList.remove('active');
+    }
+
+    document.getElementById('providerTypeModal').addEventListener('click', function(e) {
+      if (e.target === this) closeProviderTypeModal();
+    });
     
     // Close modal on outside click
     document.getElementById('editModal').addEventListener('click', function(e) {
@@ -2971,6 +3250,30 @@ function getSettingsPage(subscriptionFees, trialPeriodDays, username, error = nu
 
     [planName, planDuration, planPrice].forEach(el => el.addEventListener('input', validatePlanForm));
 
+    // Service Provider Type Form Validation
+    const providerTypeName = document.getElementById('providerTypeName');
+    const providerTypeBtn = document.getElementById('providerTypeBtn');
+
+    function validateProviderTypeForm() {
+      const isValid = providerTypeName.value.trim().length >= 2;
+      validate(providerTypeName, 'providerTypeName-msg', isValid);
+      providerTypeBtn.disabled = !isValid;
+    }
+
+    providerTypeName.addEventListener('input', validateProviderTypeForm);
+
+    // Provider Type Edit Form Validation
+    const editProviderTypeName = document.getElementById('editProviderTypeName');
+    const providerTypeEditBtn = document.getElementById('providerTypeEditBtn');
+
+    function validateProviderTypeEditForm() {
+      const isValid = editProviderTypeName.value.trim().length >= 2;
+      validate(editProviderTypeName, 'editProviderTypeName-msg', isValid);
+      providerTypeEditBtn.disabled = !isValid;
+    }
+
+    editProviderTypeName.addEventListener('input', validateProviderTypeEditForm);
+
     // Edit Form Validation
     const editForm = document.getElementById('editForm');
     const editName = document.getElementById('editName');
@@ -2991,6 +3294,7 @@ function getSettingsPage(subscriptionFees, trialPeriodDays, username, error = nu
     validatePasswordForm();
     validateTrialForm();
     validatePlanForm();
+    validateProviderTypeForm();
   </script>
 </body>
 </html>`;
