@@ -18,6 +18,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.0] - 2026-12-26
+
+### Added
+- **Service Provider Types & Barber Variations**:
+  - Added non-destructive migration `sql/migration_service_provider_types.sql` (`service_provider_types` table seeded with `Hair Dresser` and `Barber`, `tenants.service_provider_type_id`, and `services.service_group` / `services.variation_name`).
+  - Added `models/serviceProviderType.js` and Super Admin CRUD/assignment UI in `routes/superAdmin.js` to manage provider types and assign them to salons.
+  - Updated registration, booking, and `/s/<token>` web setup editor (`controllers/admin.js`, `controllers/client.js`, `controllers/webhook.js`, `routes/serviceSetup.js`, `models/service.js`, `models/tenant.js`) to distinguish service provider types and support grouped barber service variations.
+- **Baileys Stability Updates**: Updated `services/whatsappBaileys.js` connection/message handling.
+- **Product Planning**: Added `FUTURE_FEATURES.md` documenting loyalty points economics, pros/cons, and validation plan.
+
+---
+
 ## [1.5.2] - 2026-12-24
 
 ### Fixed
