@@ -76,7 +76,7 @@ async function handleAdminMessage(phone, body, session, tenant) {
 
   // Check subscription status
   const subscriptionStatus = tenantModel.getSubscriptionStatus(tenant);
-  let lowerBody = body.toLowerCase().trim();
+  let lowerBody = body.toLowerCase().trim().replace(/[.!?,]+$/g, '').trim();
 
   // Handle global BACK command - return to main menu
   if (lowerBody === 'back') {
@@ -311,7 +311,7 @@ async function startRegistration(phone) {
 
 async function handleRegistrationState(phone, body, session, media = null) {
   const state = session.state;
-  const lowerBody = (body || '').trim().toLowerCase();
+  const lowerBody = (body || '').trim().toLowerCase().replace(/[.!?,]+$/g, '').trim();
 
   // Handle 'back' command to go to previous step
   if (lowerBody === 'back') {
@@ -468,7 +468,7 @@ async function handleLocation(phone, body, session, media = null) {
 
 async function handleGpsLocation(phone, body, session, media = null) {
   const input = (body || '').trim();
-  const lower = input.toLowerCase();
+  const lower = input.toLowerCase().replace(/[.!?,]+$/g, '').trim();
 
   if (lower === 'skip') {
     await sessionService.updateSession(phone, {
@@ -512,7 +512,7 @@ async function handleGpsLocation(phone, body, session, media = null) {
 }
 
 async function handleWorkingHours(phone, body, session) {
-  const input = body.trim().toLowerCase();
+  const input = body.trim().toLowerCase().replace(/[.!?,]+$/g, '').trim();
   let workingHours;
 
   if (input === 'default') {

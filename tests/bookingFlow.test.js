@@ -145,6 +145,15 @@ describe('OnTime WhatsApp Message Handler — Pass/Fail Acceptance Tests', () =>
     assert.match(reply, /\*BOOK 7K9P\*/);
   });
 
+  it('AC1b (Punctuation tolerance): "register." with trailing period still starts salon registration', async () => {
+    const phone = '+263779000199';
+    await routeMessage(phone, 'register.');
+
+    assert.equal(sessions.get(phone)?.state, 'awaiting_salon_name');
+    assert.equal(sentMessages.length, 1);
+    assert.match(sentMessages[0].text, /What is your \*salon name\*\?/i);
+  });
+
   it('AC2a (edit_services shortcut): registered owner breaks out of stale session and gets /s/ setup link', async () => {
     sessions.set(MOCK_TENANT.owner_phone, {
       role: 'admin',

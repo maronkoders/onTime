@@ -37,6 +37,8 @@ async function handleIncoming(req, res) {
 async function routeMessage(phone, body = '', media = null, phoneAliases = []) {
   const safeBody = (body || '').trim();
   const lowerBody = safeBody.toLowerCase();
+  // Strip trailing sentence punctuation (e.g. mobile keyboards auto-adding "." to "register.")
+  const cleanCommand = lowerBody.replace(/[.!?,]+$/g, '').trim();
 
   // Get existing session
   let session = await sessionService.getSession(phone);
@@ -63,7 +65,7 @@ async function routeMessage(phone, body = '', media = null, phoneAliases = []) {
   const tenant = await tenantModel.findByPhone(phone);
 
   // --- Handle "register" command ---
-  if (lowerBody === 'register') {
+  if (cleanCommand === 'register') {
     if (tenant) {
       await sessionService.clearSession(phone);
       const { sendMessage } = require('../services/whatsapp');
@@ -80,7 +82,7 @@ async function routeMessage(phone, body = '', media = null, phoneAliases = []) {
   }
 
   // --- Handle "edit_services" quick shortcut (e.g. https://wa.me/<bot>?text=edit_services) ---
-  if (lowerBody === 'edit_services' || lowerBody === 'edit services') {
+  if (cleanCommand === 'edit_services' || cleanCommand === 'edit services') {
     if (tenant) {
       await sessionService.clearSession(phone);
       return adminController.handleAdminMessage(phone, 'edit_services', null, tenant);
