@@ -205,9 +205,9 @@ app.get('/qr', requireSuperAdmin, async (req, res) => {
 // Twilio WhatsApp webhook
 app.post('/webhook', webhookController.handleIncoming);
 
-// WhatsApp Web Simulator (non-production only)
+// WhatsApp Web Simulator (staging/non-production only, accessible only via Super Admin dashboard)
 if (process.env.NODE_ENV !== 'production') {
-  app.use('/simulator', simulatorRoutes);
+  app.use('/simulator', requireSuperAdmin, simulatorRoutes);
 }
 
 // 1-Tap Mobile Web Salon Setup Editor (short /s/<token> + backwards-compatible /setup/<token>)

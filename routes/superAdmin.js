@@ -942,6 +942,7 @@ function getOverviewPage(stats, username) {
       <a href="/admin/salons">Salons</a>
       <a href="/admin/subscriptions">Subscriptions</a>
       <a href="/admin/settings">Settings</a>
+      ${process.env.NODE_ENV !== 'production' ? '<a href="/simulator" target="_blank">Simulator</a>' : ''}
     </div>
     <a href="/admin/logout" class="logout-btn">Logout</a>
   </div>
@@ -2388,6 +2389,7 @@ function getAllSalonsPage(salons, username, deletedName = '') {
       <a href="/admin/salons" class="active">Salons</a>
       <a href="/admin/subscriptions">Subscriptions</a>
       <a href="/admin/settings">Settings</a>
+      ${process.env.NODE_ENV !== 'production' ? '<a href="/simulator" target="_blank">Simulator</a>' : ''}
     </div>
     <a href="/admin/logout" class="logout-btn">Logout</a>
   </div>
@@ -2678,6 +2680,7 @@ function getSubscriptionsPage(salons, activeTab, username) {
       <a href="/admin/salons">Salons</a>
       <a href="/admin/subscriptions" class="active">Subscriptions</a>
       <a href="/admin/settings">Settings</a>
+      ${process.env.NODE_ENV !== 'production' ? '<a href="/simulator" target="_blank">Simulator</a>' : ''}
     </div>
     <a href="/admin/logout" class="logout-btn">Logout</a>
   </div>
@@ -3081,6 +3084,7 @@ function getSettingsPage({
       <a href="/admin/salons">Salons</a>
       <a href="/admin/subscriptions">Subscriptions</a>
       <a href="/admin/settings" class="active">Settings</a>
+      ${process.env.NODE_ENV !== 'production' ? '<a href="/simulator" target="_blank">Simulator</a>' : ''}
     </div>
     <a href="/admin/logout" class="logout-btn">Logout</a>
   </div>
