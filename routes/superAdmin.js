@@ -97,7 +97,8 @@ router.get('/dashboard', requireSuperAdmin, (req, res) => {
 router.get('/salons', requireSuperAdmin, async (req, res) => {
   try {
     const salons = await getAllSalonsWithStats();
-    res.send(getAllSalonsPage(salons, req.session.username));
+    const deletedName = typeof req.query.deleted === 'string' ? req.query.deleted.trim() : '';
+    res.send(getAllSalonsPage(salons, req.session.username, deletedName));
   } catch (err) {
     logger.error(`Salons list error: ${err.message}`);
     res.status(500).send('Error loading salons');
@@ -379,6 +380,33 @@ router.post('/salon/:id/appointment/:apptId/complete', requireSuperAdmin, async 
   } catch (err) {
     logger.error(`Mark appointment completed error: ${err.message}`);
     res.status(500).send('Error updating appointment status');
+  }
+});
+
+// Permanently delete a salon (protected + server-side name confirmation)
+router.post('/salon/:id/delete', requireSuperAdmin, async (req, res) => {
+  try {
+    const salonId = parseInt(req.params.id, 10);
+    if (!Number.isInteger(salonId) || salonId <= 0) {
+      return res.status(400).send('Invalid salon ID');
+    }
+
+    const existing = await tenantModel.findById(salonId);
+    if (!existing) {
+      return res.status(404).send('Salon not found');
+    }
+
+    const confirmName = String(req.body.confirmName || '').trim();
+    if (!confirmName || confirmName.toLowerCase() !== String(existing.name || '').trim().toLowerCase()) {
+      return res.status(400).send('Confirmation failed: salon name did not match.');
+    }
+
+    const deleted = await tenantModel.deleteTenant(salonId);
+    logger.warn(`Super admin "${req.session?.username || 'unknown'}" deleted salon #${salonId} (${existing.name})`);
+    return res.redirect(`/admin/salons?deleted=${encodeURIComponent(deleted ? deleted.name : existing.name)}`);
+  } catch (err) {
+    logger.error(`Delete salon error: ${err.message}`);
+    return res.status(500).send('Error deleting salon');
   }
 });
 
@@ -1767,6 +1795,98 @@ function getSalonDetailPage(salon) {
     .btn-activate:hover {
       box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);
     }
+    .btn-danger {
+      background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+      color: white;
+    }
+    .btn-danger:hover:not(:disabled) {
+      box-shadow: 0 4px 12px rgba(239, 68, 68, 0.35);
+    }
+    .btn-danger:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .btn-secondary {
+      background: #f1f5f9;
+      color: #334155;
+      border: 1px solid #cbd5e1;
+    }
+    .btn-secondary:hover {
+      background: #e2e8f0;
+    }
+    .account-card.danger-card {
+      border-color: #fecaca;
+      background: #fffafa;
+    }
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      backdrop-filter: blur(2px);
+      z-index: 1000;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .modal-overlay.open {
+      display: flex;
+    }
+    .modal-dialog {
+      background: white;
+      border-radius: 16px;
+      max-width: 460px;
+      width: 100%;
+      padding: 24px;
+      box-shadow: 0 20px 45px rgba(15, 23, 42, 0.25);
+      border: 1px solid #fee2e2;
+    }
+    .modal-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .modal-header h3 {
+      font-size: 18px;
+      color: #991b1b;
+    }
+    .modal-warning {
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-size: 13px;
+      color: #7f1d1d;
+      line-height: 1.5;
+      margin-bottom: 16px;
+    }
+    .modal-input-label {
+      display: block;
+      font-size: 13px;
+      color: #334155;
+      margin-bottom: 6px;
+    }
+    .modal-input {
+      width: 100%;
+      height: 40px;
+      padding: 0 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 14px;
+      margin-bottom: 18px;
+      font-family: inherit;
+    }
+    .modal-input:focus {
+      outline: none;
+      border-color: #ef4444;
+      box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.15);
+    }
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+    }
     @media (max-width: 768px) {
       .header { padding: 16px 20px; }
       .container { padding: 20px; }
@@ -1913,7 +2033,51 @@ function getSalonDetailPage(salon) {
             </div>
           </div>
 
+          <!-- Delete Salon Danger Zone Card -->
+          <div class="account-card danger-card">
+            <div class="card-icon" style="background: #fee2e2; color: #dc2626;">🗑️</div>
+            <div class="card-content">
+              <h4 style="color: #991b1b;">Delete Salon</h4>
+              <p>Permanently remove this salon and all its services, appointments, and subscriptions. This cannot be undone.</p>
+              <button type="button" class="btn-premium btn-danger" id="openDeleteSalonModalBtn" onclick="openDeleteSalonModal()">Delete Salon</button>
+            </div>
+          </div>
+
         </div>
+      </div>
+    </div>
+
+    <!-- Delete Salon Confirmation Modal -->
+    <div class="modal-overlay" id="deleteSalonModal" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle" onclick="if (event.target === this) closeDeleteSalonModal()">
+      <div class="modal-dialog">
+        <div class="modal-header">
+          <div class="card-icon" style="background: #fee2e2; color: #dc2626;">⚠️</div>
+          <h3 id="deleteModalTitle">Confirm Salon Deletion</h3>
+        </div>
+        <div class="modal-warning">
+          You are about to permanently delete <strong>${escapeHtml(salon.name)}</strong>, including
+          <strong>${salon.services.length} service(s)</strong> and <strong>${salon.appointments.length} appointment(s)</strong>.
+          This action cannot be undone.
+        </div>
+        <form method="POST" action="/admin/salon/${salon.id}/delete" id="deleteSalonForm">
+          <label class="modal-input-label" for="confirmSalonNameInput">
+            Type <strong>${escapeHtml(salon.name)}</strong> to confirm:
+          </label>
+          <input
+            type="text"
+            id="confirmSalonNameInput"
+            name="confirmName"
+            class="modal-input"
+            autocomplete="off"
+            placeholder="${escapeHtml(salon.name)}"
+            oninput="updateDeleteConfirmState()"
+            required
+          />
+          <div class="modal-actions">
+            <button type="button" class="btn-premium btn-secondary" onclick="closeDeleteSalonModal()">Cancel</button>
+            <button type="submit" class="btn-premium btn-danger" id="confirmDeleteSalonBtn" disabled>Permanently Delete</button>
+          </div>
+        </form>
       </div>
     </div>
     
@@ -1985,6 +2149,34 @@ function getSalonDetailPage(salon) {
     </div>
   </div>
   <script>
+    const expectedSalonName = ${JSON.stringify(String(salon.name || '').trim().toLowerCase())};
+
+    function openDeleteSalonModal() {
+      const modal = document.getElementById('deleteSalonModal');
+      const input = document.getElementById('confirmSalonNameInput');
+      const btn = document.getElementById('confirmDeleteSalonBtn');
+      if (input) input.value = '';
+      if (btn) btn.disabled = true;
+      if (modal) modal.classList.add('open');
+      if (input) input.focus();
+    }
+
+    function closeDeleteSalonModal() {
+      const modal = document.getElementById('deleteSalonModal');
+      if (modal) modal.classList.remove('open');
+    }
+
+    function updateDeleteConfirmState() {
+      const input = document.getElementById('confirmSalonNameInput');
+      const btn = document.getElementById('confirmDeleteSalonBtn');
+      if (!input || !btn) return;
+      btn.disabled = input.value.trim().toLowerCase() !== expectedSalonName;
+    }
+
+    document.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape') closeDeleteSalonModal();
+    });
+
     function filterAppts(status, btn) {
       document.querySelectorAll('.filter-pill').forEach(function(p) { p.classList.remove('active'); });
       if (btn) btn.classList.add('active');
@@ -2001,7 +2193,7 @@ function getSalonDetailPage(salon) {
 </html>`;
 }
 
-function getAllSalonsPage(salons, username) {
+function getAllSalonsPage(salons, username, deletedName = '') {
   const salonRows = salons.map(salon => {
     const statusClass = salon.statusInfo.valid ? 'badge-green' : 'badge-red';
     const statusText = salon.isActive === false ? 'Deactivated' : 
@@ -2201,6 +2393,11 @@ function getAllSalonsPage(salons, username) {
   </div>
   
   <div class="container">
+    ${deletedName ? `
+    <div style="background: #dcfce7; border: 1px solid #86efac; color: #166534; padding: 14px 18px; border-radius: 10px; margin-bottom: 20px; font-size: 14px; font-weight: 500;">
+      ✅ Salon <strong>${escapeHtml(deletedName)}</strong> has been permanently deleted.
+    </div>
+    ` : ''}
     <div class="page-header">
       <h2>All Salons</h2>
       <p>View all registered salons (${salons.length} total)</p>
@@ -2486,6 +2683,11 @@ function getSubscriptionsPage(salons, activeTab, username) {
   </div>
   
   <div class="container">
+    ${deletedName ? `
+    <div style="background: #dcfce7; border: 1px solid #86efac; color: #166534; padding: 14px 18px; border-radius: 10px; margin-bottom: 20px; font-size: 14px; font-weight: 500;">
+      ✅ Salon <strong>${escapeHtml(deletedName)}</strong> has been permanently deleted.
+    </div>
+    ` : ''}
     <div class="page-header">
       <h2>${tabLabels[activeTab]}</h2>
       <p>Manage all salons and their subscriptions</p>
@@ -2884,6 +3086,11 @@ function getSettingsPage({
   </div>
   
   <div class="container">
+    ${deletedName ? `
+    <div style="background: #dcfce7; border: 1px solid #86efac; color: #166534; padding: 14px 18px; border-radius: 10px; margin-bottom: 20px; font-size: 14px; font-weight: 500;">
+      ✅ Salon <strong>${escapeHtml(deletedName)}</strong> has been permanently deleted.
+    </div>
+    ` : ''}
     <div class="page-header">
       <h2>Settings</h2>
       <p>Manage your account and subscription plans</p>
@@ -3320,5 +3527,10 @@ function formatDate(dateString) {
     day: 'numeric' 
   });
 }
+
+router._test = {
+  getSalonDetailPage,
+  getAllSalonsPage,
+};
 
 module.exports = router;
