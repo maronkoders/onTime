@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node server.js",
+    "test": "node --test",
     "dev": "nodemon server.js",
     "db:init": "node -e \"require('./config/db').initDatabase()\"",
     "db:backup": "node scripts/backup-db.js",
