@@ -89,6 +89,7 @@ registerMock('services/serviceImporter.js', {
 
 registerMock('models/tenant.js', {
   findByPhone: async (phone) => (phone === MOCK_TENANT.owner_phone ? MOCK_TENANT : null),
+  findByName: async () => null,
   findByBookingCode: async (code) =>
     String(code || '').toUpperCase() === MOCK_TENANT.booking_code ? MOCK_TENANT : null,
   findById: async (id) => (id === MOCK_TENANT.id ? MOCK_TENANT : null),
@@ -96,6 +97,10 @@ registerMock('models/tenant.js', {
     valid: Boolean(tenant && tenant.is_active),
     reason: tenant && tenant.is_active ? 'Subscription active' : 'Account deactivated',
   }),
+});
+
+registerMock('models/serviceProviderType.js', {
+  getActive: async () => [],
 });
 
 registerMock('models/client.js', {
@@ -193,5 +198,54 @@ describe('OnTime WhatsApp Message Handler — Pass/Fail Acceptance Tests', () =>
     assert.match(sentMessages[1].text, /Knotless Braids/);
     assert.match(sentMessages[1].text, /Gel Nails/);
     assert.equal(sessions.get(clientPhone)?.state, 'awaiting_service');
+  });
+
+  // Card: https://trello.com/c/ECwz73zo
+  // Acceptance Criteria:
+  //   1. Registration clearly prompts for BOTH physical street address (Step 1 of 2) and WhatsApp GPS pin (Step 2 of 2).
+  //   2. Sharing a WhatsApp GPS pin saves latitude & longitude in session context and advances to working hours.
+  //   3. Typing SKIP at the GPS step allows continuing with null coordinates.
+  //   4. Sharing a GPS pin early during Step 1 remembers coordinates and asks for the written address.
+  it('AC4a (Location + GPS Card): captures written address then WhatsApp GPS pin during registration', async () => {
+    const ownerPhone = '+263779000555';
+
+    await routeMessage(ownerPhone, 'register');
+    await routeMessage(ownerPhone, 'Velvet Cuts');
+    assert.equal(sessions.get(ownerPhone)?.state, 'awaiting_location');
+    assert.match(sentMessages.at(-1).text, /Step 1 of 2 — Physical Street Address/i);
+
+    await routeMessage(ownerPhone, 'Shop 4, 123 Samora Machel Ave, Avondale, Harare');
+    assert.equal(sessions.get(ownerPhone)?.state, 'awaiting_gps_location');
+    assert.match(sentMessages.at(-1).text, /Step 2 of 2 — Share GPS Pin/i);
+    assert.match(sentMessages.at(-1).text, /Send your current location/i);
+
+    await routeMessage(ownerPhone, '', { type: 'location', latitude: -17.8252, longitude: 31.0335 });
+    assert.equal(sessions.get(ownerPhone)?.state, 'awaiting_working_hours');
+    assert.equal(sessions.get(ownerPhone)?.context?.location, 'Shop 4, 123 Samora Machel Ave, Avondale, Harare');
+    assert.equal(sessions.get(ownerPhone)?.context?.latitude, -17.8252);
+    assert.equal(sessions.get(ownerPhone)?.context?.longitude, 31.0335);
+  });
+
+  it('AC4b (Location + GPS Card): allows SKIP at GPS pin step and remembers early GPS pin shared in Step 1', async () => {
+    const skipPhone = '+263779000666';
+    await routeMessage(skipPhone, 'register');
+    await routeMessage(skipPhone, 'Skip Salon');
+    await routeMessage(skipPhone, '12 Jason Moyo Ave, Harare');
+    await routeMessage(skipPhone, 'SKIP');
+    assert.equal(sessions.get(skipPhone)?.state, 'awaiting_working_hours');
+    assert.equal(sessions.get(skipPhone)?.context?.latitude, null);
+    assert.equal(sessions.get(skipPhone)?.context?.longitude, null);
+
+    const earlyPinPhone = '+263779000777';
+    await routeMessage(earlyPinPhone, 'register');
+    await routeMessage(earlyPinPhone, 'Early Pin Salon');
+    await routeMessage(earlyPinPhone, '', { type: 'location', latitude: -17.8011, longitude: 31.0456 });
+    assert.equal(sessions.get(earlyPinPhone)?.state, 'awaiting_location');
+    assert.match(sentMessages.at(-1).text, /Got your GPS location pin/i);
+
+    await routeMessage(earlyPinPhone, '45 Borrowdale Rd, Harare');
+    assert.equal(sessions.get(earlyPinPhone)?.state, 'awaiting_working_hours');
+    assert.equal(sessions.get(earlyPinPhone)?.context?.latitude, -17.8011);
+    assert.equal(sessions.get(earlyPinPhone)?.context?.longitude, 31.0456);
   });
 });
