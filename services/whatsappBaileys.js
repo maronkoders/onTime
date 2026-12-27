@@ -98,6 +98,23 @@ function extractTextFromMessage(message) {
   return '';
 }
 
+function extractLocationMeta(message) {
+  const inner = unwrapMessage(message);
+  if (!inner) return null;
+  const loc = inner.locationMessage || inner.liveLocationMessage;
+  if (!loc) return null;
+  const lat = Number(loc.degreesLatitude);
+  const lng = Number(loc.degreesLongitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  return {
+    type: 'location',
+    latitude: lat,
+    longitude: lng,
+    name: loc.name || null,
+    address: loc.address || null,
+  };
+}
+
 function extractMediaMeta(message) {
   const inner = unwrapMessage(message);
   if (!inner) return null;
@@ -243,8 +260,9 @@ async function connectSocket() {
           }
 
           const body = extractTextFromMessage(msg.message).trim();
-          const mediaMeta = extractMediaMeta(msg.message);
-          if (!body && !mediaMeta) continue;
+          const locationMeta = extractLocationMeta(msg.message);
+          const mediaMeta = locationMeta ? null : extractMediaMeta(msg.message);
+          if (!body && !mediaMeta && !locationMeta) continue;
 
           const phone = await resolveInboundPhone(msg);
           if (!phone) {
@@ -260,7 +278,7 @@ async function connectSocket() {
               .filter(alias => alias !== phone)
           )];
 
-          let media = null;
+          let media = locationMeta || null;
           if (mediaMeta) {
             if (mediaMeta.fileLength > MAX_MEDIA_BYTES) {
               logger.warn(`Skipping oversized media from ${phone}: ${mediaMeta.fileLength} bytes`);

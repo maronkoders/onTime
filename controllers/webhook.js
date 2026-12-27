@@ -14,16 +14,21 @@ async function handleIncoming(req, res) {
   try {
     const from = req.body.From || '';
     const body = (req.body.Body || '').trim();
+    const lat = req.body.Latitude !== undefined ? parseFloat(req.body.Latitude) : NaN;
+    const lng = req.body.Longitude !== undefined ? parseFloat(req.body.Longitude) : NaN;
+    const locationMedia = Number.isFinite(lat) && Number.isFinite(lng)
+      ? { type: 'location', latitude: lat, longitude: lng, address: req.body.Address || null }
+      : null;
 
-    if (!from || !body) {
+    if (!from || (!body && !locationMedia)) {
       logger.warn('Received webhook with missing From or Body');
       return;
     }
 
     const phone = normalizePhone(from);
-    logger.info(`Incoming message from ${phone}: ${body}`);
+    logger.info(`Incoming message from ${phone}: ${body || '[location]'}`);
 
-    await routeMessage(phone, body);
+    await routeMessage(phone, body, locationMedia);
   } catch (err) {
     logger.error(`Webhook handler error: ${err.message}`, { stack: err.stack });
   }
@@ -118,6 +123,7 @@ async function routeMessage(phone, body = '', media = null, phoneAliases = []) {
     const regStates = [
       'awaiting_salon_name',
       'awaiting_location',
+      'awaiting_gps_location',
       'awaiting_working_hours',
       'awaiting_service_provider_type',
       'awaiting_first_service_name',
@@ -129,9 +135,9 @@ async function routeMessage(phone, body = '', media = null, phoneAliases = []) {
       // If tenant already exists (e.g., partial failure after tenant insert), recover cleanly into admin mode
       if (tenant) {
         await sessionService.clearSession(phone);
-        return adminController.handleAdminMessage(phone, body, null, tenant);
+        return adminController.handleAdminMessage(phone, safeBody, null, tenant);
       }
-      return adminController.handleRegistrationState(phone, body, session);
+      return adminController.handleRegistrationState(phone, safeBody, session, media);
     }
 
     // Registration sub-states (adding more services during setup)

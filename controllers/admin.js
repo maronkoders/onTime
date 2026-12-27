@@ -309,9 +309,9 @@ async function startRegistration(phone) {
   );
 }
 
-async function handleRegistrationState(phone, body, session) {
+async function handleRegistrationState(phone, body, session, media = null) {
   const state = session.state;
-  const lowerBody = body.trim().toLowerCase();
+  const lowerBody = (body || '').trim().toLowerCase();
 
   // Handle 'back' command to go to previous step
   if (lowerBody === 'back') {
@@ -322,7 +322,9 @@ async function handleRegistrationState(phone, body, session) {
     case 'awaiting_salon_name':
       return handleSalonName(phone, body, session);
     case 'awaiting_location':
-      return handleLocation(phone, body, session);
+      return handleLocation(phone, body, session, media);
+    case 'awaiting_gps_location':
+      return handleGpsLocation(phone, body, session, media);
     case 'awaiting_working_hours':
       return handleWorkingHours(phone, body, session);
     case 'awaiting_service_provider_type':
@@ -339,6 +341,60 @@ async function handleRegistrationState(phone, body, session) {
       await sessionService.clearSession(phone);
       return sendMessage(phone, 'Something went wrong during registration. Please type *REGISTER* to start again.');
   }
+}
+
+function buildAddressPrompt(backLabel = 'salon name') {
+  return (
+    `📍 *Location (Step 1 of 2 — Physical Street Address):*\n` +
+    `Type your full street address and suburb/city so clients know where to find you.\n` +
+    `_(Example: "Shop 4, 123 Samora Machel Ave, Avondale, Harare")_\n\n` +
+    `_Type *BACK* to change your ${backLabel}_`
+  );
+}
+
+function buildGpsPrompt(location) {
+  return (
+    `✅ Address saved: *${location}*\n\n` +
+    `📌 *Location (Step 2 of 2 — Share GPS Pin):*\n` +
+    `Tap the *📎 (paperclip / +)* icon in WhatsApp → tap *Location* → tap *Send your current location* so clients can get exact map directions.\n\n` +
+    `_(Not at your shop right now? Paste a Google Maps link or type *SKIP* to add it later.)_\n` +
+    `_Type *BACK* to re-enter your address_`
+  );
+}
+
+function parseCoordinatesFromInput(body, media) {
+  if (media && media.type === 'location') {
+    const lat = Number(media.latitude);
+    const lng = Number(media.longitude);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+      return { latitude: lat, longitude: lng, address: media.address || media.name || null };
+    }
+  }
+
+  const text = String(body || '').trim();
+  if (!text) return null;
+
+  // Match Google Maps URLs like @-17.8252,31.0335 or ?q=-17.8252,31.0335 or raw "-17.8252, 31.0335"
+  const match = text.match(/(?:@|[?&](?:q|ll|query)=|^\s*)(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})/);
+  if (match) {
+    const lat = parseFloat(match[1]);
+    const lng = parseFloat(match[2]);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+      return { latitude: lat, longitude: lng, address: null };
+    }
+  }
+
+  return null;
+}
+
+function buildWorkingHoursPrompt(locationSummary = '📍 Location saved!') {
+  return (
+    `${locationSummary}\n\n` +
+    `Now set your *working hours*. You can:\n\n` +
+    `1️⃣ Type *DEFAULT* to use:\nMon-Sat: 09:00-17:00,\n Sun: closed\n\n` +
+    `2️⃣ Or type custom hours like:\nmon-fri 08:00-18:00,\nsat 09:00-14:00,\nsun closed\n` +
+    `_Type *BACK* to change your location_`
+  );
 }
 
 async function handleSalonName(phone, body, session) {
@@ -366,22 +422,92 @@ async function handleSalonName(phone, body, session) {
     state: 'awaiting_location',
     context: { salon_name: name, prev_state: 'awaiting_salon_name' },
   });
-  return sendMessage(phone, `Great! *${name}* it is.\n\nNow, what is your *location*? (e.g., "123 Main St, Harare")\n_Type *BACK* to change your salon name_`);
+  return sendMessage(phone, `Great! *${name}* it is.\n\n${buildAddressPrompt('salon name')}`);
 }
 
-async function handleLocation(phone, body, session) {
-  const location = body.trim();
-  if (location.length < 3) {
-    const backTarget = session.context.service_provider_type_id ? 'service provider type' : 'salon name';
-    return sendMessage(phone, `Please provide a valid location.\n_Type *BACK* to change your ${backTarget}_`);
+async function handleLocation(phone, body, session, media = null) {
+  const backTarget = session.context.service_provider_type_id ? 'service provider type' : 'salon name';
+  const coords = parseCoordinatesFromInput(body, media);
+
+  // If the owner shared a GPS pin first instead of typing their written address, save it and still ask for the written address
+  if (coords && (media?.type === 'location' || /^https?:\/\//i.test((body || '').trim()))) {
+    await sessionService.updateSession(phone, {
+      state: 'awaiting_location',
+      context: {
+        ...session.context,
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+      },
+    });
+    return sendMessage(
+      phone,
+      `📌 Got your GPS location pin! Now please also type your *written physical street address* (e.g., "Shop 4, 123 Samora Machel Ave, Avondale, Harare").\n\n_Type *BACK* to change your ${backTarget}_`
+    );
   }
+
+  const location = (body || '').trim();
+  if (location.length < 3) {
+    return sendMessage(phone, `Please type your full street address (at least 3 characters).\n\n${buildAddressPrompt(backTarget)}`);
+  }
+
+  // If they already sent a GPS pin in Step 1, skip Step 2 and continue straight to working hours
+  if (Number.isFinite(session.context.latitude) && Number.isFinite(session.context.longitude)) {
+    await sessionService.updateSession(phone, {
+      state: 'awaiting_working_hours',
+      context: { ...session.context, location, prev_state: 'awaiting_location' },
+    });
+    return sendMessage(phone, buildWorkingHoursPrompt(`📍 Physical address & GPS pin saved!`));
+  }
+
+  await sessionService.updateSession(phone, {
+    state: 'awaiting_gps_location',
+    context: { ...session.context, location, prev_state: 'awaiting_location' },
+  });
+  return sendMessage(phone, buildGpsPrompt(location));
+}
+
+async function handleGpsLocation(phone, body, session, media = null) {
+  const input = (body || '').trim();
+  const lower = input.toLowerCase();
+
+  if (lower === 'skip') {
+    await sessionService.updateSession(phone, {
+      state: 'awaiting_working_hours',
+      context: {
+        ...session.context,
+        latitude: null,
+        longitude: null,
+        prev_state: 'awaiting_gps_location',
+      },
+    });
+    return sendMessage(
+      phone,
+      buildWorkingHoursPrompt(`📍 Address saved (*${session.context.location}*) — GPS pin skipped for now.`)
+    );
+  }
+
+  const coords = parseCoordinatesFromInput(body, media);
+  if (!coords) {
+    return sendMessage(
+      phone,
+      `❌ We didn't receive a GPS location pin yet.\n\n` +
+      `Please tap the *📎 (paperclip / +)* icon in WhatsApp → *Location* → *Send your current location*.\n` +
+      `_(Or paste a Google Maps link, type *SKIP* to add GPS later, or *BACK* to edit your address.)_`
+    );
+  }
+
   await sessionService.updateSession(phone, {
     state: 'awaiting_working_hours',
-    context: { ...session.context, location, prev_state: 'awaiting_location' },
+    context: {
+      ...session.context,
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+      prev_state: 'awaiting_gps_location',
+    },
   });
   return sendMessage(
     phone,
-    `📍 Location set!\n\nNow set your *working hours*. You can:\n\n1️⃣ Type *DEFAULT* to use:\nMon-Sat: 09:00-17:00,\n Sun: closed\n\n2️⃣ Or type custom hours like:\nmon-fri 08:00-18:00,\nsat 09:00-14:00,\nsun closed\n_Type *BACK* to change your location_`
+    buildWorkingHoursPrompt(`📍 Both your physical address and GPS location pin are saved!`)
   );
 }
 
@@ -433,7 +559,7 @@ async function handleServiceProviderType(phone, body, session) {
     });
     return sendMessage(
       phone,
-      `Great! *${session.context.salon_name || 'your salon'}* it is.\n\nNow, what is your *location*? (e.g., "123 Main St, Harare")\n_Type *BACK* to change your salon name_`
+      `Great! *${session.context.salon_name || 'your salon'}* it is.\n\n${buildAddressPrompt('salon name')}`
     );
   }
 
@@ -468,7 +594,7 @@ async function handleServiceProviderType(phone, body, session) {
 
   return sendMessage(
     phone,
-    `✅ Service provider type set to *${selected.name}*.\n\nNow, what is your *location*? (e.g., "123 Main St, Harare")\n_Type *BACK* to change your service provider type_`
+    `✅ Service provider type set to *${selected.name}*.\n\n${buildAddressPrompt('service provider type')}`
   );
 }
 
@@ -520,6 +646,8 @@ async function completeSalonRegistration(phone, session, servicesToCreate, { fin
       bookingCode,
       workingHours: ctx.working_hours,
       serviceProviderTypeId: ctx.service_provider_type_id || null,
+      latitude: Number.isFinite(ctx.latitude) ? ctx.latitude : null,
+      longitude: Number.isFinite(ctx.longitude) ? ctx.longitude : null,
     });
 
     for (const s of servicesToCreate) {
@@ -560,6 +688,10 @@ async function completeSalonRegistration(phone, session, servicesToCreate, { fin
       ? `📖 Type *HELP* or *9* anytime to manage your salon.`
       : `Tap the web form link above to add all your other services at once, or type *DONE* to finish.`;
 
+    const gpsLine = Number.isFinite(tenant.latitude) && Number.isFinite(tenant.longitude)
+      ? `📌 GPS Pin: https://maps.google.com/?q=${tenant.latitude},${tenant.longitude}\n`
+      : '';
+
     await sendMessage(
       phone,
       `✅ *Registration Complete!*\n\n` +
@@ -568,6 +700,7 @@ async function completeSalonRegistration(phone, session, servicesToCreate, { fin
       `You have *${trialPeriodDays} days* to try all features for FREE!\n` +
       `Your trial expires on: *${trialExpiryDate.toLocaleDateString()}*\n\n` +
       `📍 Location: ${tenant.location}\n` +
+      `${gpsLine}` +
       `${serviceSummary}\n\n` +
       `🌐 *Add / Edit All Services (Simple Web Form):*\n${setupLink}\n_(Link valid for 24 hours)_\n\n` +
       `📲 *Easy Sharing:* Forward the next message directly to your clients, WhatsApp Status, or Instagram/TikTok bio — they just tap the link to book!\n\n` +
@@ -726,17 +859,27 @@ async function handleRegistrationGoBack(phone, session) {
       });
       return sendMessage(
         phone,
-        `Going back...\n\nGreat! *${salonName}* it is.\n\nNow, what is your *location*? (e.g., "123 Main St, Harare")\n_Type *BACK* to change your ${locationBackLabel}_`
+        `Going back...\n\nGreat! *${salonName}* it is.\n\n${buildAddressPrompt(locationBackLabel)}`
+      );
+    }
+    case 'awaiting_gps_location': {
+      await sessionService.updateSession(phone, {
+        state: 'awaiting_gps_location',
+        context: { ...session.context, prev_state: 'awaiting_location' },
+      });
+      return sendMessage(
+        phone,
+        `Going back...\n\n${buildGpsPrompt(session.context.location || 'your address')}`
       );
     }
     case 'awaiting_working_hours': {
       await sessionService.updateSession(phone, {
         state: 'awaiting_working_hours',
-        context: { ...session.context, prev_state: 'awaiting_location' },
+        context: { ...session.context, prev_state: 'awaiting_gps_location' },
       });
       return sendMessage(
         phone,
-        `Going back...\n\n📍 Location set!\n\nNow set your *working hours*. You can:\n\n1️⃣ Type *DEFAULT* to use:\nMon-Sat: 09:00-17:00, Sun: closed\n\n2️⃣ Or type custom hours like:\nmon-fri 08:00-18:00, sat 09:00-14:00, sun closed\n_Type *BACK* to change your location_`
+        `Going back...\n\n${buildWorkingHoursPrompt('📍 Location set!')}`
       );
     }
     case 'awaiting_service_provider_type': {

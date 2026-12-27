@@ -15,12 +15,21 @@ async function findById(id) {
   return result.rows[0] || null;
 }
 
-async function create({ name, location, ownerPhone, bookingCode, workingHours, serviceProviderTypeId = null }) {
+async function create({
+  name,
+  location,
+  ownerPhone,
+  bookingCode,
+  workingHours,
+  serviceProviderTypeId = null,
+  latitude = null,
+  longitude = null,
+}) {
   const result = await db.query(
-    `INSERT INTO tenants (name, location, owner_phone, booking_code, working_hours, service_provider_type_id)
-     VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO tenants (name, location, owner_phone, booking_code, working_hours, service_provider_type_id, latitude, longitude)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      RETURNING *`,
-    [name, location, ownerPhone, bookingCode, JSON.stringify(workingHours), serviceProviderTypeId]
+    [name, location, ownerPhone, bookingCode, JSON.stringify(workingHours), serviceProviderTypeId, latitude, longitude]
   );
   return result.rows[0];
 }
