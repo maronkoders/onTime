@@ -18,6 +18,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.1] - 2026-12-27
+
+### Added
+- **Quick `edit_services` Shortcut for Salon Owners**:
+  - Added global `edit_services` / `edit services` handler in `controllers/webhook.js` (supporting `https://wa.me/<bot>?text=edit_services`) that clears stale sessions and routes registered owners straight to a fresh 24-hour `/s/<token>` web editor link.
+  - Added `edit_services` / `edit services` aliases in `controllers/admin.js` alongside `12` / `IMPORT` and updated the `HELP` menu.
+  - Added `generateEditServicesLink()` helper in `utils/helpers.js`.
+
+---
+
 ## [1.6.0] - 2026-12-26
 
 ### Added

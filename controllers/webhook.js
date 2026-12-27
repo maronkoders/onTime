@@ -74,6 +74,20 @@ async function routeMessage(phone, body = '', media = null, phoneAliases = []) {
     return adminController.startRegistration(phone);
   }
 
+  // --- Handle "edit_services" quick shortcut (e.g. https://wa.me/<bot>?text=edit_services) ---
+  if (lowerBody === 'edit_services' || lowerBody === 'edit services') {
+    if (tenant) {
+      await sessionService.clearSession(phone);
+      return adminController.handleAdminMessage(phone, 'edit_services', null, tenant);
+    }
+    const { sendMessage } = require('../services/whatsapp');
+    return sendMessage(
+      phone,
+      `❌ You don't have a registered salon linked to this WhatsApp number.\n\n` +
+      `Type *REGISTER* to set up your salon first.`
+    );
+  }
+
   // --- Handle "book <CODE>" command ---
   if (lowerBody.startsWith('book ')) {
     const code = safeBody.substring(5).trim();

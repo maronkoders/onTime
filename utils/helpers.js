@@ -114,6 +114,15 @@ function generateBookingLink(botPhone, bookingCode) {
   return `https://wa.me/${phone}?text=book%20${encodeURIComponent(bookingCode)}`;
 }
 
+function generateEditServicesLink(botPhone) {
+  const resolved = resolveBotPhone(botPhone);
+  const phone = resolved.replace(/[^\d]/g, '');
+  if (!phone) {
+    return 'Type *edit_services*';
+  }
+  return `https://wa.me/${phone}?text=edit_services`;
+}
+
 module.exports = {
   generateBookingCode,
   normalizePhone,
@@ -124,4 +133,5 @@ module.exports = {
   formatCurrency,
   formatServiceTable,
   generateBookingLink,
+  generateEditServicesLink,
 };

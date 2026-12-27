@@ -221,7 +221,15 @@ async function handleAdminMessage(phone, body, session, tenant) {
     return startEditService(phone, tenant, arg);
   }
 
-  if (lowerBody === 'import' || lowerBody === 'bulk' || lowerBody === 'bulk add' || lowerBody === 'deposit' || lowerBody === '12') {
+  if (
+    lowerBody === 'import' ||
+    lowerBody === 'bulk' ||
+    lowerBody === 'bulk add' ||
+    lowerBody === 'deposit' ||
+    lowerBody === 'edit_services' ||
+    lowerBody === 'edit services' ||
+    lowerBody === '12'
+  ) {
     return sendWebServiceEditorLink(phone, tenant);
   }
 
@@ -1086,7 +1094,7 @@ async function showHelp(phone, tenant) {
 ` +
     `1️⃣1️⃣ *EDIT SERVICE* - Edit a service
 ` +
-    `1️⃣2️⃣ *IMPORT* - Services & booking deposit settings (web form)
+    `1️⃣2️⃣ *IMPORT* / *EDIT_SERVICES* - Services & booking deposit settings (web form)
 ` +
     `1️⃣3️⃣ *PENDING* - Review pending deposit payments
 
