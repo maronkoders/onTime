@@ -7,7 +7,7 @@ const sessionService = require('../services/session');
 const scheduler = require('../services/scheduler');
 const { sendMessage, sendImage, sendDocument } = require('../services/whatsapp');
 const { trackPendingPaymentHold } = require('../services/notifications');
-const { formatCurrency, formatServiceTable, generateBookingLink } = require('../utils/helpers');
+const { formatCurrency, formatEmojiNumber, formatServiceTable, generateBookingLink } = require('../utils/helpers');
 const {
   isValidDate,
   isDateInPast,
@@ -151,9 +151,9 @@ async function startBooking(phone, bookingCode) {
     message += `   📅 ${formatDateLong(dateStr)} at ${timeStr}\n\n`;
     message += `You can only have one active appointment at a time.\n\n`;
     message += `*Options:*\n`;
-    message += `1 - Reschedule - Change your appointment date/time\n`;
-    message += `2 - Cancel - Cancel your current appointment\n`;
-    message += `3 - My appointment - View details\n\n`;
+    message += `1️⃣ *Reschedule* - Change your appointment date/time\n`;
+    message += `2️⃣ *Cancel* - Cancel your current appointment\n`;
+    message += `3️⃣ *My appointment* - View details\n\n`;
     message += `Type the number to proceed.`;
 
     // Set menu state so they can use the options
@@ -381,7 +381,7 @@ async function handleDateSelection(phone, body, session) {
   }
 
   // Format slots as vertical numbered list (like dates)
-  const slotLines = slots.map((slot, i) => `${i + 1}. ${slot}`);
+  const slotLines = slots.map((slot, i) => `${formatEmojiNumber(i + 1)} ${slot}`);
 
   await sessionService.updateSession(phone, {
     state: 'awaiting_time',
@@ -431,8 +431,8 @@ async function handleTimeSelection(phone, body, session) {
     ? `💳 Deposit Required: *${formatCurrency(requiredDeposit)}* _(to confirm slot)_\n`
     : '';
   const confirmOptionLabel = requiredDeposit > 0
-    ? '1 - Reserve slot & view payment details'
-    : '1 - Confirm booking';
+    ? '1️⃣ *Reserve slot & view payment details*'
+    : '1️⃣ *Confirm booking*';
 
   return sendMessage(
     phone,
@@ -446,8 +446,8 @@ async function handleTimeSelection(phone, body, session) {
     `⏱️ Duration: ${session.context.selected_service_duration} min\n\n` +
     `*Options:*\n` +
     `${confirmOptionLabel}\n` +
-    `2 - Cancel booking\n` +
-    `3 - Go back - Change time\n\n` +
+    `2️⃣ *Cancel booking*\n` +
+    `3️⃣ *Go back* - Change time\n\n` +
     `Type the number to proceed.`
   );
 }
@@ -606,9 +606,9 @@ async function handleConfirmation(phone, body, session) {
       `📅 ${formatDateLong(ctx.selected_date)} at ${ctx.selected_time}\n` +
       `🆔 Appointment #${appointment.id}\n\n` +
       `*What's next?*\n` +
-      `1 - My appointment - View details\n` +
-      `2 - Reschedule - Change date/time\n` +
-      `3 - Help - All options\n\n` +
+      `1️⃣ *My appointment* - View details\n` +
+      `2️⃣ *Reschedule* - Change date/time\n` +
+      `3️⃣ *Help* - All options\n\n` +
       `Type the number to proceed.\n\n` +
       `Thank you! See you then! 🎉`
     );
@@ -926,7 +926,7 @@ async function handleGoBack(phone, session) {
     }
     case 'awaiting_time': {
       const slots = ctx.available_slots || [];
-      const slotLines = slots.map((slot, i) => `${i + 1}. ${slot}`);
+      const slotLines = slots.map((slot, i) => `${formatEmojiNumber(i + 1)} ${slot}`);
       return sendMessage(
         phone,
         `Going back...\n\n📅 Available slots on *${formatDateLong(ctx.selected_date)}*:\n\n${slotLines.join('\n')}\n\nType the *NUMBER* to select.\n_Type *BACK* to change your date_`
@@ -959,10 +959,10 @@ async function showReturningClientMenu(phone, client, hasUpcoming, upcomingAppt)
     message += `   📅 ${formatDateLong(dateStr)} at ${timeStr}\n`;
     message += statusLine + `\n`;
     message += `*What would you like to do?*\n\n`;
-    message += `1 - See my appointment - View details\n`;
-    message += `2 - Reschedule - Change date/time\n`;
-    message += `3 - Cancel - Cancel booking\n`;
-    message += `4 - Book another - New appointment with ${upcomingAppt.salon_name}\n`;
+    message += `1️⃣ *See my appointment* - View details\n`;
+    message += `2️⃣ *Reschedule* - Change date/time\n`;
+    message += `3️⃣ *Cancel* - Cancel booking\n`;
+    message += `4️⃣ *Book another* - New appointment with ${upcomingAppt.salon_name}\n`;
   } else {
     message += `You have no upcoming appointments.\n\n`;
     message += `*What would you like to do?*\n\n`;
@@ -971,7 +971,7 @@ async function showReturningClientMenu(phone, client, hasUpcoming, upcomingAppt)
       const tenant = await tenantModel.findById(client.preferred_tenant_id);
       if (tenant) {
         const bookingLink = generateBookingLink(process.env.BOT_PHONE_NUMBER, tenant.booking_code);
-        message += `1 - Book appointment with ${tenant.name}\n`;
+        message += `1️⃣ *Book appointment with ${tenant.name}*\n`;
         message += `   ${bookingLink}\n\n`;
       }
     }
@@ -1033,10 +1033,10 @@ async function handleReturningClientMenu(phone, body, session) {
       phone,
       `📖 *OnTime Client Help*\n\n` +
       `*Options:*\n` +
-      `1 - See my appointment - View upcoming appointment\n` +
-      `2 - Reschedule - Change date/time\n` +
-      `3 - Cancel - Cancel appointment\n` +
-      `4 - Book another - Book new appointment\n` +
+      `1️⃣ *See my appointment* - View upcoming appointment\n` +
+      `2️⃣ *Reschedule* - Change date/time\n` +
+      `3️⃣ *Cancel* - Cancel appointment\n` +
+      `4️⃣ *Book another* - Book new appointment\n` +
       `BOOK <code> - Book with a different salon\n\n` +
       `Type the number to select an option.`
     );
@@ -1073,8 +1073,8 @@ async function startReschedule(phone) {
       `This appointment has already been rescheduled 3 times.\n` +
       `You cannot reschedule anymore.\n\n` +
       `*Options:*\n` +
-      `1 - Keep your current appointment\n` +
-      `2 - Cancel this appointment and book a new one\n\n` +
+      `1️⃣ *Keep your current appointment*\n` +
+      `2️⃣ *Cancel this appointment and book a new one*\n\n` +
       `Type the number to proceed.`
     );
   }
@@ -1205,7 +1205,7 @@ async function handleRescheduleDate(phone, body, session) {
   }
 
   // Format slots as vertical numbered list
-  const slotLines = slots.map((slot, i) => `${i + 1}. ${slot}`);
+  const slotLines = slots.map((slot, i) => `${formatEmojiNumber(i + 1)} ${slot}`);
 
   await sessionService.updateSession(phone, {
     state: 'reschedule_time',
@@ -1254,8 +1254,8 @@ async function handleRescheduleTime(phone, body, session) {
     `New Date: *${formattedDate}*\n` +
     `New Time: *${selectedTime}*\n\n` +
     `*Options:*\n` +
-    `1 - Confirm reschedule\n` +
-    `2 - Cancel reschedule\n\n` +
+    `1️⃣ *Confirm reschedule*\n` +
+    `2️⃣ *Cancel reschedule*\n\n` +
     `Type the number to proceed.`
   );
 }
@@ -1335,10 +1335,10 @@ async function handleRescheduleConfirm(phone, body, session) {
       let message = `✅ *Appointment Rescheduled!*\n\n`;
       message += `📅 ${formatDateLong(ctx.selected_date)} at ${ctx.selected_time}\n\n`;
       message += `What would you like to do next?\n\n`;
-      message += `1 - See my appointment\n`;
-      message += `2 - Reschedule\n`;
-      message += `3 - Cancel\n`;
-      message += `4 - Book another\n`;
+      message += `1️⃣ *See my appointment*\n`;
+      message += `2️⃣ *Reschedule*\n`;
+      message += `3️⃣ *Cancel*\n`;
+      message += `4️⃣ *Book another*\n`;
 
       // Set menu state
       await sessionService.setSession(phone, {

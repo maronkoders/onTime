@@ -8,7 +8,7 @@ const appointmentModel = require('../models/appointment');
 const sessionService = require('../services/session');
 const { sendMessage } = require('../services/whatsapp');
 const { generateServiceSetupLink } = require('../services/serviceImporter');
-const { generateBookingCode, formatCurrency, formatServiceTable, generateBookingLink } = require('../utils/helpers');
+const { generateBookingCode, formatCurrency, formatEmojiNumber, formatServiceTable, generateBookingLink } = require('../utils/helpers');
 const { formatDateTime, toHarareTime, formatTime, todayHarare, HARARE_OFFSET_HOURS, formatDateLong } = require('../utils/time');
 const logger = require('../utils/logger');
 const PDFDocument = require('pdfkit');
@@ -538,7 +538,7 @@ async function handleWorkingHours(phone, body, session) {
 }
 
 function formatProviderTypeList(providerTypes) {
-  return providerTypes.map((type, index) => `${index + 1}️⃣ *${type.name}*`).join('\n');
+  return providerTypes.map((type, index) => `${formatEmojiNumber(index + 1)} *${type.name}*`).join('\n');
 }
 
 async function sendProviderTypePrompt(phone, providerTypes, intro = '') {
@@ -1452,7 +1452,7 @@ async function startEditService(phone, tenant, serviceIdOrName = null) {
     }
 
     if (!service) {
-      const serviceList = services.map((s, i) => `${i + 1}. ${s.name} (${s.duration_minutes} min, $${s.price})`).join('\n');
+      const serviceList = services.map((s, i) => `${formatEmojiNumber(i + 1)} ${s.name} (${s.duration_minutes} min, $${s.price})`).join('\n');
       return sendMessage(
         phone,
         `❌ Service "${arg}" not found.\n\n` +
@@ -1491,7 +1491,7 @@ async function startEditService(phone, tenant, serviceIdOrName = null) {
   }
 
   // Show list of services to select from (numbered 1, 2, 3...)
-  const serviceList = services.map((s, i) => `${i + 1}. ${s.name} (${s.duration_minutes} min, $${s.price})`).join('\n');
+  const serviceList = services.map((s, i) => `${formatEmojiNumber(i + 1)} ${s.name} (${s.duration_minutes} min, $${s.price})`).join('\n');
 
   return sendMessage(
     phone,

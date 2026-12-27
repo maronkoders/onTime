@@ -53,10 +53,19 @@ function formatCurrency(amount) {
   return `$${parseFloat(amount).toFixed(2)}`;
 }
 
+const KEYCAP_DIGITS = ['0️⃣', '1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣'];
+
+function formatEmojiNumber(n) {
+  return String(n)
+    .split('')
+    .map((ch) => (ch >= '0' && ch <= '9' ? KEYCAP_DIGITS[Number(ch)] : ch))
+    .join('');
+}
+
 function formatServiceTable(services, { showId = false } = {}) {
   // Calculate column widths
   const rows = services.map((s, i) => ({
-    num: `${i + 1}`,
+    num: formatEmojiNumber(i + 1),
     name: s.name,
     dur: `${s.duration_minutes} min`,
     price: formatCurrency(s.price),
@@ -69,7 +78,7 @@ function formatServiceTable(services, { showId = false } = {}) {
 
   const pad = (str, w) => str + ' '.repeat(Math.max(0, w - str.length));
 
-  let header = `#  ${pad('Service', nameW)}  ${pad('Duration', durW)}  Price`;
+  let header = `#   ${pad('Service', nameW)}  ${pad('Duration', durW)}  Price`;
   let divider = '-'.repeat(header.length);
 
   if (showId) {
@@ -78,7 +87,7 @@ function formatServiceTable(services, { showId = false } = {}) {
   }
 
   const lines = rows.map(r => {
-    let line = `${r.num}. ${pad(r.name, nameW)}  ${pad(r.dur, durW)}  ${r.price}`;
+    let line = `${r.num} ${pad(r.name, nameW)}  ${pad(r.dur, durW)}  ${r.price}`;
     if (showId) line += `   ${r.id}`;
     return line;
   });
@@ -131,6 +140,7 @@ module.exports = {
   truncate,
   parseCommandArgs,
   formatCurrency,
+  formatEmojiNumber,
   formatServiceTable,
   generateBookingLink,
   generateEditServicesLink,
