@@ -204,9 +204,18 @@ describe('OnTime WhatsApp Message Handler — Pass/Fail Acceptance Tests', () =>
     // Step 2: Client enters their name
     await routeMessage(clientPhone, 'Tatenda');
     assert.equal(sentMessages.length, 2);
-    assert.match(sentMessages[1].text, /Knotless Braids/);
-    assert.match(sentMessages[1].text, /Gel Nails/);
+    assert.match(sentMessages[1].text, /1️⃣.*Knotless Braids/);
+    assert.match(sentMessages[1].text, /2️⃣.*Gel Nails/);
     assert.equal(sessions.get(clientPhone)?.state, 'awaiting_service');
+  });
+
+  // Card: https://trello.com/c/LbnxGume
+  it('AC5 (Uniform Emoji Numbering): formatEmojiNumber formats single and multi-digit options uniformly', () => {
+    const { formatEmojiNumber } = require('../utils/helpers');
+    assert.equal(formatEmojiNumber(1), '1️⃣');
+    assert.equal(formatEmojiNumber(5), '5️⃣');
+    assert.equal(formatEmojiNumber(10), '1️⃣0️⃣');
+    assert.equal(formatEmojiNumber(13), '1️⃣3️⃣');
   });
 
   // Card: https://trello.com/c/ECwz73zo
