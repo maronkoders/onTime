@@ -65,7 +65,7 @@ async function handleAdminMessage(phone, body, session, tenant) {
       phone,
       `👋 Welcome to *OnTime* — your salon booking assistant!\n\n` +
       `*For Clients:*\n` +
-      `📅 *Book* — Use the booking link from your salon to schedule an appointment\n` +
+      `📅 *Book <CODE>* — Ask your salon, hairdresser, or barber for their booking link or 4-character booking ID, then send e.g. *BOOK 7K9P*\n` +
       `📋 *My appointment* — View your upcoming bookings\n` +
       `❌ *Cancel <id>* — Cancel a booking\n\n` +
       `*For Salon Owners:*\n` +
