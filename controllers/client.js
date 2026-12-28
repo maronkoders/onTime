@@ -23,7 +23,23 @@ const {
 const logger = require('../utils/logger');
 
 async function handleClientMessage(phone, body, session) {
-  const lowerBody = body.toLowerCase().trim();
+  const lowerBody = (body || '').toLowerCase().trim().replace(/[.!?,]+$/g, '').trim();
+
+  // Global HELP precedence — never swallow "HELP" as a client name or invalid step input
+  if (lowerBody === 'help' && (!session || session.state !== 'menu')) {
+    const inFlowNote = session && session.state
+      ? `\n\n_You are currently in a booking flow — type *BACK* for the previous step or *CANCEL* to exit._`
+      : '';
+    return sendMessage(
+      phone,
+      `📖 *OnTime Client Help*\n\n` +
+      `📅 *BOOK <CODE>* — Start a booking (e.g. *BOOK 7K9P*)\n` +
+      `📋 *My appointment* — View your upcoming bookings\n` +
+      `🔄 *Reschedule* — Change an upcoming booking\n` +
+      `❌ *Cancel <id>* — Cancel a booking` +
+      inFlowNote
+    );
+  }
 
   // Check for "my appointment" command
   if (lowerBody === 'my appointment' || lowerBody === 'my appointments') {

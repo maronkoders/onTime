@@ -93,6 +93,7 @@ registerMock('models/tenant.js', {
   findByBookingCode: async (code) =>
     String(code || '').toUpperCase() === MOCK_TENANT.booking_code ? MOCK_TENANT : null,
   findById: async (id) => (id === MOCK_TENANT.id ? MOCK_TENANT : null),
+  updateWorkingHours: async (id, wh) => ({ ...MOCK_TENANT, working_hours: wh }),
   getSubscriptionStatus: (tenant) => ({
     valid: Boolean(tenant && tenant.is_active),
     reason: tenant && tenant.is_active ? 'Subscription active' : 'Account deactivated',
@@ -381,5 +382,43 @@ describe('OnTime WhatsApp Message Handler — Pass/Fail Acceptance Tests', () =>
 
     await routeMessage(clientPhone, '1');
     assert.match(sentMessages.at(-1).text, /Type the \*NUMBER\* to select\./);
+  });
+
+  // Card: https://trello.com/c/8YT8vbd2
+  // Acceptance Criteria:
+  //   1. In Working Hours update (option 6), replying "1" does NOT spiral into Today's Appointments;
+  //      bot stays in awaiting_hours_update and insists on the example format.
+  //   2. Typing HELP or BACK always takes precedence and returns to the main menu / shows help.
+  //   3. Mid-booking client typing HELP gets help instead of saving "HELP" as their name.
+  it('AC10a (Strict Validation Card): typing "1" in working hours update stays in state and does not spiral; BACK/HELP take precedence', async () => {
+    await routeMessage(MOCK_TENANT.owner_phone, '6');
+    assert.equal(sessions.get(MOCK_TENANT.owner_phone)?.state, 'awaiting_hours_update');
+
+    // Typing "1" must NOT trigger Today's Appointments — must stay in awaiting_hours_update and show example
+    await routeMessage(MOCK_TENANT.owner_phone, '1');
+    assert.equal(sessions.get(MOCK_TENANT.owner_phone)?.state, 'awaiting_hours_update');
+    assert.match(sentMessages.at(-1).text, /hours monday 08:00-18:00/i);
+
+    // HELP takes precedence and exits cleanly to menu
+    await routeMessage(MOCK_TENANT.owner_phone, 'HELP');
+    assert.equal(sessions.has(MOCK_TENANT.owner_phone), false);
+    assert.match(sentMessages.at(-1).text, /OnTime Commands/);
+  });
+
+  it('AC10b (Strict Validation Card): valid hours update succeeds and client HELP mid-booking does not corrupt name', async () => {
+    await routeMessage(MOCK_TENANT.owner_phone, '6');
+    await routeMessage(MOCK_TENANT.owner_phone, 'monday 8am-6pm');
+    assert.equal(sessions.has(MOCK_TENANT.owner_phone), false);
+    assert.match(sentMessages.at(-1).text, /Working hours updated/i);
+    assert.match(sentMessages.at(-1).text, /08:00-18:00/);
+
+    const clientPhone = '+263779000902';
+    await routeMessage(clientPhone, 'book 7K9P');
+    assert.equal(sessions.get(clientPhone)?.state, 'awaiting_name');
+
+    await routeMessage(clientPhone, 'HELP');
+    // Must stay in awaiting_name (not advance to awaiting_service with name "HELP")
+    assert.equal(sessions.get(clientPhone)?.state, 'awaiting_name');
+    assert.match(sentMessages.at(-1).text, /OnTime Client Help/);
   });
 });
