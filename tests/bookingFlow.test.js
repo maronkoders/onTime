@@ -368,4 +368,18 @@ describe('OnTime WhatsApp Message Handler — Pass/Fail Acceptance Tests', () =>
     assert.doesNotMatch(ownerMsg, /120 min/);
     assert.doesNotMatch(ownerMsg, /\$25\.00/);
   });
+
+  // Card: https://trello.com/c/7S7EgKqw
+  it('AC9 (Uniform Signature Card): numbered prompts use "Type the *NUMBER* to select." uniformly', async () => {
+    await routeMessage(MOCK_TENANT.owner_phone, 'help');
+    assert.match(sentMessages.at(-1).text, /Type the \*NUMBER\* to select\./);
+
+    const clientPhone = '+263779000901';
+    await routeMessage(clientPhone, 'book 7K9P');
+    await routeMessage(clientPhone, 'Chipo');
+    assert.match(sentMessages.at(-1).text, /Type the \*NUMBER\* to select\./);
+
+    await routeMessage(clientPhone, '1');
+    assert.match(sentMessages.at(-1).text, /Type the \*NUMBER\* to select\./);
+  });
 });

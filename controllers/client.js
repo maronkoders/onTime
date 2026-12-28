@@ -154,7 +154,7 @@ async function startBooking(phone, bookingCode) {
     message += `1️⃣ *Reschedule* - Change your appointment date/time\n`;
     message += `2️⃣ *Cancel* - Cancel your current appointment\n`;
     message += `3️⃣ *My appointment* - View details\n\n`;
-    message += `Type the number to proceed.`;
+    message += `Type the *NUMBER* to select.`;
 
     // Set menu state so they can use the options
     await sessionService.setSession(phone, {
@@ -269,7 +269,7 @@ async function handleName(phone, body, session) {
 
   return sendMessage(
     phone,
-    `Hi *${name}*! 👋\n\nPlease choose a service by typing the *NUMBER*:\n\n${table}\n\n_Type *BACK* to change your name_`
+    `Hi *${name}*! 👋\n\nPlease choose a service:\n\n${table}\n\nType the *NUMBER* to select.\n_Type *BACK* to change your name_`
   );
 }
 
@@ -322,7 +322,7 @@ async function handleServiceSelection(phone, body, session) {
 
   return sendMessage(
     phone,
-    `You selected: *${selectedService.name}* (${selectedService.duration_minutes} min, ${formatCurrency(selectedService.price)})\n\n📅 *Pick a date:*\n\n${calendar}\n\nReply with the *NUMBER* for available dates.\n_Type *BACK* to change your service_`
+    `You selected: *${selectedService.name}* (${selectedService.duration_minutes} min, ${formatCurrency(selectedService.price)})\n\n📅 *Pick a date:*\n\n${calendar}\n\nType the *NUMBER* to select.\n_Type *BACK* to change your service_`
   );
 }
 
@@ -448,7 +448,7 @@ async function handleTimeSelection(phone, body, session) {
     `${confirmOptionLabel}\n` +
     `2️⃣ *Cancel booking*\n` +
     `3️⃣ *Go back* - Change time\n\n` +
-    `Type the number to proceed.`
+    `Type the *NUMBER* to select.`
   );
 }
 
@@ -609,7 +609,7 @@ async function handleConfirmation(phone, body, session) {
       `1️⃣ *My appointment* - View details\n` +
       `2️⃣ *Reschedule* - Change date/time\n` +
       `3️⃣ *Help* - All options\n\n` +
-      `Type the number to proceed.\n\n` +
+      `Type the *NUMBER* to select.\n\n` +
       `Thank you! See you then! 🎉`
     );
   } catch (err) {
@@ -899,7 +899,7 @@ async function handleGoBack(phone, session) {
       const table = formatServiceTable(services);
       return sendMessage(
         phone,
-        `Going back...\n\nHi *${ctx.client_name}*! 👋\n\nPlease choose a service by typing the *NUMBER*:\n\n${table}\n\n_Type *BACK* to change your name_`
+        `Going back...\n\nHi *${ctx.client_name}*! 👋\n\nPlease choose a service:\n\n${table}\n\nType the *NUMBER* to select.\n_Type *BACK* to change your name_`
       );
     }
     case 'awaiting_date': {
@@ -921,7 +921,7 @@ async function handleGoBack(phone, session) {
 
       return sendMessage(
         phone,
-        `Going back...\n\n📅 *Pick a date:*\n\n${calendar}\n\nReply with the *NUMBER* for available dates.\n_Type *BACK* to change your service_`
+        `Going back...\n\n📅 *Pick a date:*\n\n${calendar}\n\nType the *NUMBER* to select.\n_Type *BACK* to change your service_`
       );
     }
     case 'awaiting_time': {
@@ -979,7 +979,7 @@ async function showReturningClientMenu(phone, client, hasUpcoming, upcomingAppt)
     message += `Or type a salon booking code to book with a different salon.\n`;
   }
 
-  message += `\n_Type *HELP* for more options_`;
+  message += `\nType the *NUMBER* to select.\n_Type *HELP* for more options_`;
 
   return sendMessage(phone, message);
 }
@@ -1038,7 +1038,7 @@ async function handleReturningClientMenu(phone, body, session) {
       `3️⃣ *Cancel* - Cancel appointment\n` +
       `4️⃣ *Book another* - Book new appointment\n` +
       `BOOK <code> - Book with a different salon\n\n` +
-      `Type the number to select an option.`
+      `Type the *NUMBER* to select.`
     );
   }
 
@@ -1075,7 +1075,7 @@ async function startReschedule(phone) {
       `*Options:*\n` +
       `1️⃣ *Keep your current appointment*\n` +
       `2️⃣ *Cancel this appointment and book a new one*\n\n` +
-      `Type the number to proceed.`
+      `Type the *NUMBER* to select.`
     );
   }
 
@@ -1123,7 +1123,7 @@ async function startReschedule(phone) {
     `Current: ${upcoming.service_name} on ${formatDateLong(dateStr)} at ${timeStr}\n` +
     `Reschedules used: ${rescheduleCount}/3\n\n` +
     `Select a new date:\n${calendar}\n\n` +
-    `Reply with the *NUMBER* for available dates.`
+    `Type the *NUMBER* to select.`
   );
 }
 
@@ -1256,7 +1256,7 @@ async function handleRescheduleTime(phone, body, session) {
     `*Options:*\n` +
     `1️⃣ *Confirm reschedule*\n` +
     `2️⃣ *Cancel reschedule*\n\n` +
-    `Type the number to proceed.`
+    `Type the *NUMBER* to select.`
   );
 }
 
@@ -1353,7 +1353,7 @@ async function handleRescheduleConfirm(phone, body, session) {
         },
       });
 
-      message += `\nType the number to proceed.`;
+      message += `\nType the *NUMBER* to select.`;
 
       return sendMessage(phone, message);
     }

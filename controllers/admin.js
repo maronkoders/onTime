@@ -399,7 +399,8 @@ function buildWorkingHoursPrompt(locationSummary = '📍 Location saved!') {
     `Sun: Closed\n\n` +
     `2️⃣ *Custom Hours*\n` +
     `Set your own opening & closing times\n\n` +
-    `_Reply *1* or *2* (or type *BACK* to change your location)_`
+    `Type the *NUMBER* to select.\n` +
+    `_Type *BACK* to change your location_`
   );
 }
 
@@ -596,7 +597,7 @@ async function sendProviderTypePrompt(phone, providerTypes, intro = '') {
   const prefix = intro ? `${intro}\n\n` : '';
   return sendMessage(
     phone,
-    `${prefix}🧭 What type of service provider are you?\n\n${formatProviderTypeList(providerTypes)}\n\nReply with the *number* or type the provider name.\n_Type *BACK* to change your salon name_`
+    `${prefix}🧭 What type of service provider are you?\n\n${formatProviderTypeList(providerTypes)}\n\nType the *NUMBER* to select.\n_Type *BACK* to change your salon name_`
   );
 }
 
@@ -1297,6 +1298,7 @@ async function showHelp(phone, tenant) {
     `1️⃣1️⃣ *EDIT SERVICE* - Edit a service\n` +
     `1️⃣2️⃣ *IMPORT* / *EDIT_SERVICES* - Services & booking deposit settings (web form)\n` +
     `1️⃣3️⃣ *PENDING* - Review pending deposit payments\n\n` +
+    `Type the *NUMBER* to select.\n` +
     `_Type *BACK* at any time to return to this menu_\n` +
     `_Type *CANCEL* to exit current operation_\n\n` +
     `📲 *Your Shareable Booking Link* _(copy or forward to clients, WhatsApp Status, IG & TikTok bio)_:\n${link}`
@@ -1632,7 +1634,7 @@ async function startEditService(phone, tenant, serviceIdOrName = null) {
       `2️⃣ *Duration*\n` +
       `3️⃣ *Price*\n` +
       `4️⃣ *Multiple fields*\n\n` +
-      `Type the number, *BACK* to return to menu, or *CANCEL* to abort.`
+      `Type the *NUMBER* to select. _Type *BACK* to return to menu, or *CANCEL* to abort._`
     );
   }
 
@@ -1734,7 +1736,7 @@ async function handleEditServiceName(phone, body, session, tenant) {
       state: 'edit_service_select_field',
       context: { ...ctx },
     });
-    return sendMessage(phone, `✏️ *Editing Service: ${ctx.edit_service_name}*\n\nWhat would you like to edit?\n\n1️⃣ *Name*\n2️⃣ *Duration*\n3️⃣ *Price*\n4️⃣ *Multiple fields*\n\nType the number, *BACK* to return to menu, or *CANCEL* to abort.`);
+    return sendMessage(phone, `✏️ *Editing Service: ${ctx.edit_service_name}*\n\nWhat would you like to edit?\n\n1️⃣ *Name*\n2️⃣ *Duration*\n3️⃣ *Price*\n4️⃣ *Multiple fields*\n\nType the *NUMBER* to select. _Type *BACK* to return to menu, or *CANCEL* to abort._`);
   }
 
   if (newName.length < 2) {
@@ -1761,7 +1763,7 @@ async function handleEditServiceDuration(phone, body, session, tenant) {
       state: 'edit_service_select_field',
       context: { ...ctx },
     });
-    return sendMessage(phone, `✏️ *Editing Service: ${ctx.edit_service_name}*\n\nWhat would you like to edit?\n\n1️⃣ *Name*\n2️⃣ *Duration*\n3️⃣ *Price*\n4️⃣ *Multiple fields*\n\nType the number, *BACK* to return to menu, or *CANCEL* to abort.`);
+    return sendMessage(phone, `✏️ *Editing Service: ${ctx.edit_service_name}*\n\nWhat would you like to edit?\n\n1️⃣ *Name*\n2️⃣ *Duration*\n3️⃣ *Price*\n4️⃣ *Multiple fields*\n\nType the *NUMBER* to select. _Type *BACK* to return to menu, or *CANCEL* to abort._`);
   }
 
   if (isNaN(minutes) || minutes < 5 || minutes > 480) {
@@ -1788,7 +1790,7 @@ async function handleEditServicePrice(phone, body, session, tenant) {
       state: 'edit_service_select_field',
       context: { ...ctx },
     });
-    return sendMessage(phone, `✏️ *Editing Service: ${ctx.edit_service_name}*\n\nWhat would you like to edit?\n\n1️⃣ *Name*\n2️⃣ *Duration*\n3️⃣ *Price*\n4️⃣ *Multiple fields*\n\nType the number, *BACK* to return to menu, or *CANCEL* to abort.`);
+    return sendMessage(phone, `✏️ *Editing Service: ${ctx.edit_service_name}*\n\nWhat would you like to edit?\n\n1️⃣ *Name*\n2️⃣ *Duration*\n3️⃣ *Price*\n4️⃣ *Multiple fields*\n\nType the *NUMBER* to select. _Type *BACK* to return to menu, or *CANCEL* to abort._`);
   }
 
   if (isNaN(price) || price < 0) {
@@ -1815,7 +1817,7 @@ async function handleEditServiceMultiName(phone, body, session, tenant) {
       state: 'edit_service_select_field',
       context: { ...ctx },
     });
-    return sendMessage(phone, `✏️ *Editing Service: ${ctx.edit_service_name}*\n\nWhat would you like to edit?\n\n1️⃣ *Name*\n2️⃣ *Duration*\n3️⃣ *Price*\n4️⃣ *Multiple fields*\n\nType the number, *BACK* to return to menu, or *CANCEL* to abort.`);
+    return sendMessage(phone, `✏️ *Editing Service: ${ctx.edit_service_name}*\n\nWhat would you like to edit?\n\n1️⃣ *Name*\n2️⃣ *Duration*\n3️⃣ *Price*\n4️⃣ *Multiple fields*\n\nType the *NUMBER* to select. _Type *BACK* to return to menu, or *CANCEL* to abort._`);
   }
 
   const newName = lowerInput === 'same' ? ctx.edit_service_name : input;
