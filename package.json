@@ -1,6 +1,6 @@
 {
   "name": "ontime-salon-booking",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "description": "WhatsApp multi-tenant salon booking system for Harare salons",
   "main": "server.js",
   "engines": {
@@ -8,9 +8,11 @@
   },
   "scripts": {
     "start": "node server.js",
+    "test": "node --test",
     "dev": "nodemon server.js",
     "db:init": "node -e \"require('./config/db').initDatabase()\"",
     "db:backup": "node scripts/backup-db.js",
+    "trello:poll": "node scripts/trello-poll.js",
     "migrate:all": "node scripts/migrate-all.js",
     "migrate:db-reset": "node scripts/migrate-db-reset.js",
     "migrate:subscription-fees": "node scripts/migrate-subscription-fees.js",

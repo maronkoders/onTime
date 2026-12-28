@@ -18,6 +18,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.7.0] - 2026-12-28
+
+### Added
+- **Salon Registration GPS Location Capture**: Added non-destructive migration `sql/migration_tenant_gps_location.sql` (`latitude`, `longitude`, `location_pin_label`), WhatsApp `locationMessage` / `liveLocationMessage` parsing in `services/whatsappBaileys.js` & `controllers/webhook.js`, and a clear 2-step written address + GPS pin flow in `controllers/admin.js`.
+- **Super Admin Delete Salon Modal**: Added transactional `deleteTenant()` in `models/tenant.js` and a Danger Zone **Delete Salon** button with exact-name confirmation modal in `routes/superAdmin.js`.
+- **Configurable Rescheduling Limit**: Added `getMaxReschedules()` / `setMaxReschedules()` in `models/systemSettings.js` (default `3`, range `0–50`), Super Admin **Rescheduling Limit** settings card in `routes/superAdmin.js`, and dynamic enforcement in `controllers/client.js` and `models/appointment.js`.
+- **Automated Testing, CI & Staging Simulator**: Added offline pass/fail test suite (`npm test`, 25 tests), GitHub Actions CI (`.github/workflows/test.yml`), staging-gated `/simulator` with live log drawer (`GET /simulator/logs`, SSE `/simulator/log-events`), and **Reset Session** button (`POST /simulator/session/clear`).
+
+### Changed
+- **Uniform Keycap Emoji Numbering & Selection Prompt**: Standardized all numbered menus, service tables, date pickers (`formatDateCalendar`), appointments, and notifications to keycap emojis (`1️⃣`–`1️⃣3️⃣`) and uniform `Type the *NUMBER* to select.` prompts.
+- **Cleaner Welcome Note, Admin Help Menu & Service Table**: Added concrete `BOOK 7K9P` example for salons/hairdressers/barbers, removed confusing `*Examples:*` block below admin `HELP` with default `https://wa.me/263781439668?text=book%20<CODE>` link, removed redundant `ID` column from service table, moved units to headers, and bolded Title Case salon names.
+
+### Fixed
+- **Strict State & Working Hours Validation**: Added strict `1️⃣ Standard Hours` / `2️⃣ Custom Hours` validation with accommodating `parseWorkingHoursInput()`, added `awaiting_hours_update` state to admin option `6`, enforced global `HELP` / `BACK` / `CANCEL` precedence, and stripped trailing punctuation on commands (e.g. `register.`).
+- **Dynamic Option Range Validation**: Replaced generalized invalid-option errors with dynamic `❌ *_Invalid option._*\nPlease type a number (1-<max>) or *HELP* for options.` across client and admin flows.
+
+---
+
 ## [1.6.1] - 2026-12-27
 
 ### Added

@@ -15,12 +15,21 @@ async function findById(id) {
   return result.rows[0] || null;
 }
 
-async function create({ name, location, ownerPhone, bookingCode, workingHours, serviceProviderTypeId = null }) {
+async function create({
+  name,
+  location,
+  ownerPhone,
+  bookingCode,
+  workingHours,
+  serviceProviderTypeId = null,
+  latitude = null,
+  longitude = null,
+}) {
   const result = await db.query(
-    `INSERT INTO tenants (name, location, owner_phone, booking_code, working_hours, service_provider_type_id)
-     VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO tenants (name, location, owner_phone, booking_code, working_hours, service_provider_type_id, latitude, longitude)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      RETURNING *`,
-    [name, location, ownerPhone, bookingCode, JSON.stringify(workingHours), serviceProviderTypeId]
+    [name, location, ownerPhone, bookingCode, JSON.stringify(workingHours), serviceProviderTypeId, latitude, longitude]
   );
   return result.rows[0];
 }
@@ -212,6 +221,47 @@ async function updateServiceProviderType(tenantId, serviceProviderTypeId) {
   return result.rows[0] || null;
 }
 
+async function deleteTenant(tenantId) {
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const existing = await client.query(
+      'SELECT id, name, owner_phone FROM tenants WHERE id = $1',
+      [tenantId]
+    );
+    const tenant = existing.rows[0];
+    if (!tenant) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+
+    // Clear any stale WhatsApp session belonging to this salon owner
+    if (tenant.owner_phone) {
+      await client.query('SAVEPOINT sp_clear_session');
+      try {
+        await client.query('DELETE FROM user_sessions WHERE phone = $1', [tenant.owner_phone]);
+        await client.query('RELEASE SAVEPOINT sp_clear_session');
+      } catch (_) {
+        await client.query('ROLLBACK TO SAVEPOINT sp_clear_session');
+      }
+    }
+
+    const deleted = await client.query(
+      'DELETE FROM tenants WHERE id = $1 RETURNING *',
+      [tenantId]
+    );
+
+    await client.query('COMMIT');
+    return deleted.rows[0] || null;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
   DEFAULT_DEPOSIT_POLICY,
   findByPhone,
@@ -229,6 +279,7 @@ module.exports = {
   activateSubscription,
   updateCustomerRemindersSetting,
   updateServiceProviderType,
+  deleteTenant,
   calculateRequiredDeposit,
   updateDepositSettings,
 };

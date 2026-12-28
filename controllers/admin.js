@@ -8,7 +8,7 @@ const appointmentModel = require('../models/appointment');
 const sessionService = require('../services/session');
 const { sendMessage } = require('../services/whatsapp');
 const { generateServiceSetupLink } = require('../services/serviceImporter');
-const { generateBookingCode, formatCurrency, formatServiceTable, generateBookingLink } = require('../utils/helpers');
+const { generateBookingCode, formatCurrency, formatEmojiNumber, formatInvalidOptionMessage, formatSalonName, formatServiceTable, generateBookingLink } = require('../utils/helpers');
 const { formatDateTime, toHarareTime, formatTime, todayHarare, HARARE_OFFSET_HOURS, formatDateLong } = require('../utils/time');
 const logger = require('../utils/logger');
 const PDFDocument = require('pdfkit');
@@ -65,7 +65,7 @@ async function handleAdminMessage(phone, body, session, tenant) {
       phone,
       `👋 Welcome to *OnTime* — your salon booking assistant!\n\n` +
       `*For Clients:*\n` +
-      `📅 *Book* — Use the booking link from your salon to schedule an appointment\n` +
+      `📅 *Book <CODE>* — Ask your salon, hairdresser, or barber for their booking link or 4-character booking ID, then send e.g. *BOOK 7K9P*\n` +
       `📋 *My appointment* — View your upcoming bookings\n` +
       `❌ *Cancel <id>* — Cancel a booking\n\n` +
       `*For Salon Owners:*\n` +
@@ -76,11 +76,18 @@ async function handleAdminMessage(phone, body, session, tenant) {
 
   // Check subscription status
   const subscriptionStatus = tenantModel.getSubscriptionStatus(tenant);
-  let lowerBody = body.toLowerCase().trim();
+  let lowerBody = body.toLowerCase().trim().replace(/[.!?,]+$/g, '').trim();
 
-  // Handle global BACK command - return to main menu
-  if (lowerBody === 'back') {
+  // Global BACK / HELP precedence — always respected regardless of current state
+  if (lowerBody === 'back' || lowerBody === 'help') {
     await sessionService.clearSession(phone);
+    return showHelp(phone, tenant);
+  }
+
+  // Global CANCEL precedence when inside an active multi-step admin state
+  if (lowerBody === 'cancel' && session && session.state) {
+    await sessionService.clearSession(phone);
+    await sendMessage(phone, '❌ Operation cancelled.');
     return showHelp(phone, tenant);
   }
 
@@ -110,8 +117,8 @@ async function handleAdminMessage(phone, body, session, tenant) {
         `• Innbucks / Ecocash: *0775635191*\n` +
         `  (Brian H Thomas)\n\n` +
         `✅ *To reactivate:*\n` +
-        `1. Make payment using above details\n` +
-        `2. Send Proof of Payment to: *https://wa.me/+263775635191*\n` +
+        `1️⃣ Make payment using above details\n` +
+        `2️⃣ Send Proof of Payment to: *https://wa.me/+263775635191*\n` +
         `   Example: *ABC salon PAID 10 innbucks*\n\n` +
         `Your account will be activated within 30 minutes! 🚀`;
     } else if (subscriptionStatus.subscriptionEnded) {
@@ -125,8 +132,8 @@ async function handleAdminMessage(phone, body, session, tenant) {
         `• Innbucks / Ecocash: *0775635191*\n` +
         `  (Brian H Thomas)\n\n` +
         `✅ *To renew:*\n` +
-        `1. Make payment using above details\n` +
-        `2. Send Proof of Payment to: *https://wa.me/+263775635191*\n` +
+        `1️⃣ Make payment using above details\n` +
+        `2️⃣ Send Proof of Payment to: *https://wa.me/+263775635191*\n` +
         `   Example: *ABC salon PAID 10 innbucks*\n\n` +
         `Your subscription will be renewed within 30 minutes! 🚀`;
     } else {
@@ -262,6 +269,8 @@ async function handleAdminState(phone, body, session, tenant) {
   const state = session.state;
 
   switch (state) {
+    case 'awaiting_hours_update':
+      return handleHoursUpdateState(phone, body, tenant);
     case 'add_service_name':
       return handleAddServiceName(phone, body, session, tenant);
     case 'add_service_duration':
@@ -309,22 +318,40 @@ async function startRegistration(phone) {
   );
 }
 
-async function handleRegistrationState(phone, body, session) {
+async function handleRegistrationState(phone, body, session, media = null) {
   const state = session.state;
-  const lowerBody = body.trim().toLowerCase();
+  const lowerBody = (body || '').trim().toLowerCase().replace(/[.!?,]+$/g, '').trim();
 
-  // Handle 'back' command to go to previous step
+  // Handle global BACK / CANCEL / HELP precedence during registration
   if (lowerBody === 'back') {
     return handleRegistrationGoBack(phone, session);
+  }
+  if (lowerBody === 'cancel') {
+    await sessionService.clearSession(phone);
+    return sendMessage(phone, '❌ Salon registration cancelled.\n\nType *REGISTER* anytime to start again.');
+  }
+  if (lowerBody === 'help') {
+    return sendMessage(
+      phone,
+      `ℹ️ *Registration Help*\n\n` +
+      `You are currently setting up your salon.\n` +
+      `• Reply with the requested details for the current step\n` +
+      `• Type *BACK* to return to the previous step\n` +
+      `• Type *CANCEL* to stop registration`
+    );
   }
 
   switch (state) {
     case 'awaiting_salon_name':
       return handleSalonName(phone, body, session);
     case 'awaiting_location':
-      return handleLocation(phone, body, session);
+      return handleLocation(phone, body, session, media);
+    case 'awaiting_gps_location':
+      return handleGpsLocation(phone, body, session, media);
     case 'awaiting_working_hours':
       return handleWorkingHours(phone, body, session);
+    case 'awaiting_custom_working_hours':
+      return handleCustomWorkingHours(phone, body, session);
     case 'awaiting_service_provider_type':
       return handleServiceProviderType(phone, body, session);
     case 'awaiting_first_service_name':
@@ -339,6 +366,76 @@ async function handleRegistrationState(phone, body, session) {
       await sessionService.clearSession(phone);
       return sendMessage(phone, 'Something went wrong during registration. Please type *REGISTER* to start again.');
   }
+}
+
+function buildAddressPrompt(backLabel = 'salon name') {
+  return (
+    `📍 *Location (Step 1 of 2 — Physical Street Address):*\n` +
+    `Type your full street address and suburb/city so clients know where to find you.\n` +
+    `_(Example: "Shop 4, 123 Samora Machel Ave, Avondale, Harare")_\n\n` +
+    `_Type *BACK* to change your ${backLabel}_`
+  );
+}
+
+function buildGpsPrompt(location) {
+  return (
+    `✅ Address saved: *${location}*\n\n` +
+    `📌 *Location (Step 2 of 2 — Share GPS Pin):*\n` +
+    `Tap the *📎 (paperclip / +)* icon in WhatsApp → tap *Location* → tap *Send your current location* so clients can get exact map directions.\n\n` +
+    `_(Not at your shop right now? Paste a Google Maps link or type *SKIP* to add it later.)_\n` +
+    `_Type *BACK* to re-enter your address_`
+  );
+}
+
+function parseCoordinatesFromInput(body, media) {
+  if (media && media.type === 'location') {
+    const lat = Number(media.latitude);
+    const lng = Number(media.longitude);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+      return { latitude: lat, longitude: lng, address: media.address || media.name || null };
+    }
+  }
+
+  const text = String(body || '').trim();
+  if (!text) return null;
+
+  // Match Google Maps URLs like @-17.8252,31.0335 or ?q=-17.8252,31.0335 or raw "-17.8252, 31.0335"
+  const match = text.match(/(?:@|[?&](?:q|ll|query)=|^\s*)(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})/);
+  if (match) {
+    const lat = parseFloat(match[1]);
+    const lng = parseFloat(match[2]);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+      return { latitude: lat, longitude: lng, address: null };
+    }
+  }
+
+  return null;
+}
+
+function buildWorkingHoursPrompt(locationSummary = '📍 Location saved!') {
+  return (
+    `${locationSummary}\n\n` +
+    `⏰ *Set Your Working Hours*\n\n` +
+    `Choose an option by replying with the *number*:\n\n` +
+    `1️⃣ *Standard Hours*\n` +
+    `Mon–Sat: 09:00 – 17:00\n` +
+    `Sun: Closed\n\n` +
+    `2️⃣ *Custom Hours*\n` +
+    `Set your own opening & closing times\n\n` +
+    `Type the *NUMBER* to select.\n` +
+    `_Type *BACK* to change your location_`
+  );
+}
+
+function buildCustomWorkingHoursPrompt() {
+  return (
+    `⏰ *Enter Your Custom Working Hours*\n\n` +
+    `Send your open days and times in one message.\n\n` +
+    `*Simple example:*\n` +
+    `mon-fri 8am-6pm, sat 9am-2pm, sun closed\n\n` +
+    `_(Supports *8am-6pm* or *08:00-18:00*, commas or new lines, and *closed* / *off*.)_\n\n` +
+    `_Type *BACK* to choose Standard Hours instead_`
+  );
 }
 
 async function handleSalonName(phone, body, session) {
@@ -366,60 +463,163 @@ async function handleSalonName(phone, body, session) {
     state: 'awaiting_location',
     context: { salon_name: name, prev_state: 'awaiting_salon_name' },
   });
-  return sendMessage(phone, `Great! *${name}* it is.\n\nNow, what is your *location*? (e.g., "123 Main St, Harare")\n_Type *BACK* to change your salon name_`);
+  return sendMessage(phone, `Great! *${name}* it is.\n\n${buildAddressPrompt('salon name')}`);
 }
 
-async function handleLocation(phone, body, session) {
-  const location = body.trim();
-  if (location.length < 3) {
-    const backTarget = session.context.service_provider_type_id ? 'service provider type' : 'salon name';
-    return sendMessage(phone, `Please provide a valid location.\n_Type *BACK* to change your ${backTarget}_`);
+async function handleLocation(phone, body, session, media = null) {
+  const backTarget = session.context.service_provider_type_id ? 'service provider type' : 'salon name';
+  const coords = parseCoordinatesFromInput(body, media);
+
+  // If the owner shared a GPS pin first instead of typing their written address, save it and still ask for the written address
+  if (coords && (media?.type === 'location' || /^https?:\/\//i.test((body || '').trim()))) {
+    await sessionService.updateSession(phone, {
+      state: 'awaiting_location',
+      context: {
+        ...session.context,
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+      },
+    });
+    return sendMessage(
+      phone,
+      `📌 Got your GPS location pin! Now please also type your *written physical street address* (e.g., "Shop 4, 123 Samora Machel Ave, Avondale, Harare").\n\n_Type *BACK* to change your ${backTarget}_`
+    );
   }
+
+  const location = (body || '').trim();
+  if (location.length < 3) {
+    return sendMessage(phone, `Please type your full street address (at least 3 characters).\n\n${buildAddressPrompt(backTarget)}`);
+  }
+
+  // If they already sent a GPS pin in Step 1, skip Step 2 and continue straight to working hours
+  if (Number.isFinite(session.context.latitude) && Number.isFinite(session.context.longitude)) {
+    await sessionService.updateSession(phone, {
+      state: 'awaiting_working_hours',
+      context: { ...session.context, location, prev_state: 'awaiting_location' },
+    });
+    return sendMessage(phone, buildWorkingHoursPrompt(`📍 Physical address & GPS pin saved!`));
+  }
+
+  await sessionService.updateSession(phone, {
+    state: 'awaiting_gps_location',
+    context: { ...session.context, location, prev_state: 'awaiting_location' },
+  });
+  return sendMessage(phone, buildGpsPrompt(location));
+}
+
+async function handleGpsLocation(phone, body, session, media = null) {
+  const input = (body || '').trim();
+  const lower = input.toLowerCase().replace(/[.!?,]+$/g, '').trim();
+
+  if (lower === 'skip') {
+    await sessionService.updateSession(phone, {
+      state: 'awaiting_working_hours',
+      context: {
+        ...session.context,
+        latitude: null,
+        longitude: null,
+        prev_state: 'awaiting_gps_location',
+      },
+    });
+    return sendMessage(
+      phone,
+      buildWorkingHoursPrompt(`📍 Address saved (*${session.context.location}*) — GPS pin skipped for now.`)
+    );
+  }
+
+  const coords = parseCoordinatesFromInput(body, media);
+  if (!coords) {
+    return sendMessage(
+      phone,
+      `❌ We didn't receive a GPS location pin yet.\n\n` +
+      `Please tap the *📎 (paperclip / +)* icon in WhatsApp → *Location* → *Send your current location*.\n` +
+      `_(Or paste a Google Maps link, type *SKIP* to add GPS later, or *BACK* to edit your address.)_`
+    );
+  }
+
   await sessionService.updateSession(phone, {
     state: 'awaiting_working_hours',
-    context: { ...session.context, location, prev_state: 'awaiting_location' },
+    context: {
+      ...session.context,
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+      prev_state: 'awaiting_gps_location',
+    },
   });
   return sendMessage(
     phone,
-    `📍 Location set!\n\nNow set your *working hours*. You can:\n\n1️⃣ Type *DEFAULT* to use:\nMon-Sat: 09:00-17:00,\n Sun: closed\n\n2️⃣ Or type custom hours like:\nmon-fri 08:00-18:00,\nsat 09:00-14:00,\nsun closed\n_Type *BACK* to change your location_`
+    buildWorkingHoursPrompt(`📍 Both your physical address and GPS location pin are saved!`)
   );
 }
 
 async function handleWorkingHours(phone, body, session) {
-  const input = body.trim().toLowerCase();
-  let workingHours;
+  const input = (body || '').trim().toLowerCase().replace(/[.!?,]+$/g, '').trim();
 
-  if (input === 'default') {
-    workingHours = { ...DEFAULT_WORKING_HOURS };
-  } else {
-    workingHours = parseWorkingHoursInput(input);
-    if (!workingHours) {
-      return sendMessage(
-        phone,
-        'Invalid format. Try:\n*DEFAULT* - for standard hours\nOr: *mon-fri 08:00-18:00, sat 09:00-14:00, sun closed*\n_Type *BACK* to change your location_'
-      );
-    }
+  if (input === '1') {
+    const workingHours = { ...DEFAULT_WORKING_HOURS };
+    await sessionService.updateSession(phone, {
+      state: 'awaiting_first_service_name',
+      context: { ...session.context, working_hours: workingHours, prev_state: 'awaiting_working_hours' },
+    });
+    return sendMessage(
+      phone,
+      `⏰ *Standard working hours saved!*\nMon–Sat: 09:00 – 17:00 | Sun: Closed\n\n` +
+      `Now let's add your first *service* to finish registration (you'll get a simple web form link right after to add all your other services fast!).\n\n` +
+      `What is your first service name? (e.g., "Haircut")\n\n` +
+      `_Type *BACK* to change your working hours_`
+    );
   }
 
+  if (input === '2') {
+    await sessionService.updateSession(phone, {
+      state: 'awaiting_custom_working_hours',
+      context: { ...session.context, prev_state: 'awaiting_working_hours' },
+    });
+    return sendMessage(phone, buildCustomWorkingHoursPrompt());
+  }
+
+  return sendMessage(
+    phone,
+    formatInvalidOptionMessage(2, '_Type *BACK* to change your location_')
+  );
+}
+
+async function handleCustomWorkingHours(phone, body, session) {
+  const parsed = parseWorkingHoursInput(body);
+  if (!parsed || !parsed.valid) {
+    const reason = parsed && parsed.error ? parsed.error : 'Could not understand those working hours.';
+    return sendMessage(
+      phone,
+      `❌ ${reason}\n\n` +
+      `*Simple example:*\n` +
+      `mon-fri 8am-6pm, sat 9am-2pm, sun closed\n\n` +
+      `_(Or type *BACK* to choose Standard Hours instead)_`
+    );
+  }
+
+  const workingHours = parsed.workingHours;
   await sessionService.updateSession(phone, {
     state: 'awaiting_first_service_name',
-    context: { ...session.context, working_hours: workingHours, prev_state: 'awaiting_working_hours' },
+    context: { ...session.context, working_hours: workingHours, prev_state: 'awaiting_custom_working_hours' },
   });
   return sendMessage(
     phone,
-    `⏰ Working hours set!\n\nNow let's add your first *service* to finish registration (you'll get a simple web form link right after to add all your other services fast!).\n\nWhat is your first service name? (e.g., "Haircut")\n_Type *BACK* to change your working hours_`
+    `⏰ *Custom working hours saved!*\n\n` +
+    `Now let's add your first *service* to finish registration (you'll get a simple web form link right after to add all your other services fast!).\n\n` +
+    `What is your first service name? (e.g., "Haircut")\n\n` +
+    `_Type *BACK* to change your working hours_`
   );
 }
 
 function formatProviderTypeList(providerTypes) {
-  return providerTypes.map((type, index) => `${index + 1}️⃣ *${type.name}*`).join('\n');
+  return providerTypes.map((type, index) => `${formatEmojiNumber(index + 1)} *${type.name}*`).join('\n');
 }
 
 async function sendProviderTypePrompt(phone, providerTypes, intro = '') {
   const prefix = intro ? `${intro}\n\n` : '';
   return sendMessage(
     phone,
-    `${prefix}🧭 What type of service provider are you?\n\n${formatProviderTypeList(providerTypes)}\n\nReply with the *number* or type the provider name.\n_Type *BACK* to change your salon name_`
+    `${prefix}🧭 What type of service provider are you?\n\n${formatProviderTypeList(providerTypes)}\n\nType the *NUMBER* to select.\n_Type *BACK* to change your salon name_`
   );
 }
 
@@ -433,7 +633,7 @@ async function handleServiceProviderType(phone, body, session) {
     });
     return sendMessage(
       phone,
-      `Great! *${session.context.salon_name || 'your salon'}* it is.\n\nNow, what is your *location*? (e.g., "123 Main St, Harare")\n_Type *BACK* to change your salon name_`
+      `Great! *${session.context.salon_name || 'your salon'}* it is.\n\n${buildAddressPrompt('salon name')}`
     );
   }
 
@@ -468,7 +668,7 @@ async function handleServiceProviderType(phone, body, session) {
 
   return sendMessage(
     phone,
-    `✅ Service provider type set to *${selected.name}*.\n\nNow, what is your *location*? (e.g., "123 Main St, Harare")\n_Type *BACK* to change your service provider type_`
+    `✅ Service provider type set to *${selected.name}*.\n\n${buildAddressPrompt('service provider type')}`
   );
 }
 
@@ -520,6 +720,8 @@ async function completeSalonRegistration(phone, session, servicesToCreate, { fin
       bookingCode,
       workingHours: ctx.working_hours,
       serviceProviderTypeId: ctx.service_provider_type_id || null,
+      latitude: Number.isFinite(ctx.latitude) ? ctx.latitude : null,
+      longitude: Number.isFinite(ctx.longitude) ? ctx.longitude : null,
     });
 
     for (const s of servicesToCreate) {
@@ -560,6 +762,10 @@ async function completeSalonRegistration(phone, session, servicesToCreate, { fin
       ? `📖 Type *HELP* or *9* anytime to manage your salon.`
       : `Tap the web form link above to add all your other services at once, or type *DONE* to finish.`;
 
+    const gpsLine = Number.isFinite(tenant.latitude) && Number.isFinite(tenant.longitude)
+      ? `📌 GPS Pin: https://maps.google.com/?q=${tenant.latitude},${tenant.longitude}\n`
+      : '';
+
     await sendMessage(
       phone,
       `✅ *Registration Complete!*\n\n` +
@@ -568,6 +774,7 @@ async function completeSalonRegistration(phone, session, servicesToCreate, { fin
       `You have *${trialPeriodDays} days* to try all features for FREE!\n` +
       `Your trial expires on: *${trialExpiryDate.toLocaleDateString()}*\n\n` +
       `📍 Location: ${tenant.location}\n` +
+      `${gpsLine}` +
       `${serviceSummary}\n\n` +
       `🌐 *Add / Edit All Services (Simple Web Form):*\n${setupLink}\n_(Link valid for 24 hours)_\n\n` +
       `📲 *Easy Sharing:* Forward the next message directly to your clients, WhatsApp Status, or Instagram/TikTok bio — they just tap the link to book!\n\n` +
@@ -726,17 +933,37 @@ async function handleRegistrationGoBack(phone, session) {
       });
       return sendMessage(
         phone,
-        `Going back...\n\nGreat! *${salonName}* it is.\n\nNow, what is your *location*? (e.g., "123 Main St, Harare")\n_Type *BACK* to change your ${locationBackLabel}_`
+        `Going back...\n\nGreat! *${salonName}* it is.\n\n${buildAddressPrompt(locationBackLabel)}`
+      );
+    }
+    case 'awaiting_gps_location': {
+      await sessionService.updateSession(phone, {
+        state: 'awaiting_gps_location',
+        context: { ...session.context, prev_state: 'awaiting_location' },
+      });
+      return sendMessage(
+        phone,
+        `Going back...\n\n${buildGpsPrompt(session.context.location || 'your address')}`
       );
     }
     case 'awaiting_working_hours': {
       await sessionService.updateSession(phone, {
         state: 'awaiting_working_hours',
-        context: { ...session.context, prev_state: 'awaiting_location' },
+        context: { ...session.context, prev_state: 'awaiting_gps_location' },
       });
       return sendMessage(
         phone,
-        `Going back...\n\n📍 Location set!\n\nNow set your *working hours*. You can:\n\n1️⃣ Type *DEFAULT* to use:\nMon-Sat: 09:00-17:00, Sun: closed\n\n2️⃣ Or type custom hours like:\nmon-fri 08:00-18:00, sat 09:00-14:00, sun closed\n_Type *BACK* to change your location_`
+        `Going back...\n\n${buildWorkingHoursPrompt('📍 Location set!')}`
+      );
+    }
+    case 'awaiting_custom_working_hours': {
+      await sessionService.updateSession(phone, {
+        state: 'awaiting_custom_working_hours',
+        context: { ...session.context, prev_state: 'awaiting_working_hours' },
+      });
+      return sendMessage(
+        phone,
+        `Going back...\n\n${buildCustomWorkingHoursPrompt()}`
       );
     }
     case 'awaiting_service_provider_type': {
@@ -803,8 +1030,8 @@ async function listServices(phone, tenant) {
   if (services.length === 0) {
     return sendMessage(phone, 'No services found. Use *add service* to add one.');
   }
-  const table = formatServiceTable(services, { showId: true });
-  return sendMessage(phone, `💇 *Services for ${tenant.name}*\n\n${table}\n\n_Type *BACK* to return to main menu_`);
+  const table = formatServiceTable(services);
+  return sendMessage(phone, `💇 Services for *${formatSalonName(tenant.name)}*\n\n${table}\n\n_Type *BACK* to return to main menu_`);
 }
 
 async function startAddService(phone, tenant) {
@@ -907,41 +1134,83 @@ async function removeService(phone, tenant, arg) {
 }
 
 async function showHours(phone, tenant) {
-  const wh = tenant.working_hours;
+  const wh = tenant.working_hours || {};
   const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
   const lines = days.map((d) => {
     const val = wh[d] || 'closed';
     return `*${d.charAt(0).toUpperCase() + d.slice(1)}*: ${val}`;
   });
+
+  await sessionService.setSession(phone, {
+    role: 'admin',
+    state: 'awaiting_hours_update',
+    tenant_id: tenant.id,
+    context: { prev_state: 'menu' },
+  });
+
   return sendMessage(
     phone,
-    `⏰ *Working Hours for ${tenant.name}*\n\n${lines.join('\n')}\n\nTo update: *hours <day> <time>*\nExample: *hours monday 08:00-18:00*\n\n_Type *BACK* for main menu_`
+    `⏰ *Working Hours for ${formatSalonName(tenant.name)}*\n\n${lines.join('\n')}\n\n` +
+    `To update, reply with the day and time:\n` +
+    `*Example:* hours monday 08:00-18:00\n` +
+    `_(Or: mon-fri 8am-6pm, sat 9am-2pm, sun closed)_\n\n` +
+    `_Type *BACK* or *HELP* for the main menu_`
+  );
+}
+
+async function handleHoursUpdateState(phone, body, tenant) {
+  const cleaned = String(body || '').trim();
+  const arg = cleaned.toLowerCase().startsWith('hours ')
+    ? cleaned.substring('hours'.length).trim()
+    : cleaned;
+
+  const parsed = parseWorkingHoursInput(arg, tenant.working_hours);
+  if (!parsed || !parsed.valid) {
+    const reason = parsed && parsed.error ? parsed.error : 'Invalid working hours format.';
+    return sendMessage(
+      phone,
+      `❌ ${reason}\n\n` +
+      `Please follow the example:\n` +
+      `*hours monday 08:00-18:00*\n` +
+      `_(Or: mon-fri 8am-6pm, sat 9am-2pm, sun closed)_\n\n` +
+      `_Type *BACK* or *HELP* to return to the main menu_`
+    );
+  }
+
+  await tenantModel.updateWorkingHours(tenant.id, parsed.workingHours);
+  await sessionService.clearSession(phone);
+
+  const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+  const summary = days
+    .map((d) => `*${d.charAt(0).toUpperCase() + d.slice(1)}*: ${parsed.workingHours[d] || 'closed'}`)
+    .join('\n');
+
+  return sendMessage(
+    phone,
+    `✅ *Working hours updated!*\n\n${summary}\n\n_Type *BACK* or *HELP* for main menu_`
   );
 }
 
 async function updateHours(phone, tenant, arg) {
-  // Format: "monday 09:00-18:00" or "monday closed"
-  const parts = arg.trim().split(/\s+/);
-  if (parts.length < 2) {
-    return sendMessage(phone, 'Usage: *hours <day> <time-range or closed>*\nExample: *hours monday 08:00-18:00*');
+  const parsed = parseWorkingHoursInput(arg, tenant.working_hours);
+  if (!parsed || !parsed.valid) {
+    const reason = parsed && parsed.error ? parsed.error : 'Invalid working hours format.';
+    return sendMessage(
+      phone,
+      `❌ ${reason}\n\n` +
+      `Usage: *hours <day> <time-range or closed>*\n` +
+      `*Example:* hours monday 08:00-18:00`
+    );
   }
 
-  const day = parts[0].toLowerCase();
-  const validDays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-  if (!validDays.includes(day)) {
-    return sendMessage(phone, `Invalid day: "${day}". Use one of: ${validDays.join(', ')}`);
-  }
+  await tenantModel.updateWorkingHours(tenant.id, parsed.workingHours);
 
-  const value = parts.slice(1).join(' ').trim().toLowerCase();
-  if (value !== 'closed' && !/^\d{2}:\d{2}-\d{2}:\d{2}$/.test(value)) {
-    return sendMessage(phone, 'Invalid format. Use *HH:MM-HH:MM* or *closed*.\nExample: *hours monday 08:00-18:00*');
-  }
+  const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+  const summary = days
+    .map((d) => `*${d.charAt(0).toUpperCase() + d.slice(1)}*: ${parsed.workingHours[d] || 'closed'}`)
+    .join('\n');
 
-  const wh = { ...tenant.working_hours };
-  wh[day] = value;
-  await tenantModel.updateWorkingHours(tenant.id, wh);
-
-  return sendMessage(phone, `✅ Working hours updated!\n*${day.charAt(0).toUpperCase() + day.slice(1)}*: ${value}\n\n_Type *BACK* for main menu_`);
+  return sendMessage(phone, `✅ *Working hours updated!*\n\n${summary}\n\n_Type *BACK* for main menu_`);
 }
 
 async function listAppointments(phone, tenant) {
@@ -954,7 +1223,7 @@ async function listAppointments(phone, tenant) {
     const hTime = toHarareTime(a.start_time);
     const dateStr = hTime.toISOString().split('T')[0];
     const timeStr = formatTime(hTime);
-    return `${i + 1}. ${formatDateLong(dateStr)} at ${timeStr} - *${a.service_name || 'Service'}* (${a.client_name}) [ID: ${a.id}]`;
+    return `${formatEmojiNumber(i + 1)} ${formatDateLong(dateStr)} at ${timeStr} - *${a.service_name || 'Service'}* (${a.client_name}) [ID: ${a.id}]`;
   });
 
   return sendMessage(
@@ -1004,7 +1273,7 @@ async function listToday(phone, tenant) {
   const lines = appointments.map((a, i) => {
     const hTime = toHarareTime(a.start_time);
     const time = formatTime(hTime);
-    return `${i + 1}. ${time} - *${a.service_name || 'Service'}* (${a.client_name}) [ID: ${a.id}]`;
+    return `${formatEmojiNumber(i + 1)} ${time} - *${a.service_name || 'Service'}* (${a.client_name}) [ID: ${a.id}]`;
   });
 
   return sendMessage(
@@ -1088,81 +1357,167 @@ async function showHelp(phone, tenant) {
 ` +
     `8️⃣ *CANCEL <id>* - Cancel an appointment
 ` +
-    `9️⃣ *HELP* - Show this menu
-` +
-    `🔟 *PDF* - Export appointments to PDF
-` +
-    `1️⃣1️⃣ *EDIT SERVICE* - Edit a service
-` +
-    `1️⃣2️⃣ *IMPORT* / *EDIT_SERVICES* - Services & booking deposit settings (web form)
-` +
-    `1️⃣3️⃣ *PENDING* - Review pending deposit payments
-
-` +
-    `*Examples:*
-` +
-    `Type *6 monday 08:00-18:00* to set hours
-` +
-    `Type *APPROVE 42* or *REJECT 42* to verify deposit POP
-` +
-    `Type *DONE 42* to mark an appointment attended
-` +
-    `Type *CANCEL 42 <reason>* to cancel with reason
-
-` +
-    `_Type *BACK* at any time to return to this menu_
-` +
-    `_Type *CANCEL* to exit current operation_
-
-` +
-    `📎 Your booking link:\n${link}`
+    `9️⃣ *HELP* - Show this menu\n` +
+    `1️⃣0️⃣ *PDF* - Export appointments to PDF\n` +
+    `1️⃣1️⃣ *EDIT SERVICE* - Edit a service\n` +
+    `1️⃣2️⃣ *IMPORT* / *EDIT_SERVICES* - Services & booking deposit settings (web form)\n` +
+    `1️⃣3️⃣ *PENDING* - Review pending deposit payments\n\n` +
+    `Type the *NUMBER* to select.\n` +
+    `_Type *BACK* at any time to return to this menu_\n` +
+    `_Type *CANCEL* to exit current operation_\n\n` +
+    `📲 *Your Shareable Booking Link* _(copy or forward to clients, WhatsApp Status, IG & TikTok bio)_:\n${link}`
   );
 }
 
 // --- Helper ---
 
-function parseWorkingHoursInput(input) {
-  const result = { ...DEFAULT_WORKING_HOURS };
-  const dayAbbrevMap = {
-    mon: 'monday', tue: 'tuesday', wed: 'wednesday', thu: 'thursday',
-    fri: 'friday', sat: 'saturday', sun: 'sunday',
-    monday: 'monday', tuesday: 'tuesday', wednesday: 'wednesday',
-    thursday: 'thursday', friday: 'friday', saturday: 'saturday', sunday: 'sunday',
-  };
+function parseSingleClockTime(raw) {
+  const cleaned = String(raw || '').trim().toLowerCase().replace(/\s+/g, '');
+  const match = cleaned.match(/^(\d{1,2})(?:[:h.](\d{2}))?(am|pm)?$/);
+  if (!match) return null;
 
-  const segments = input.split(',').map((s) => s.trim());
+  let hours = parseInt(match[1], 10);
+  const minutes = match[2] ? parseInt(match[2], 10) : 0;
+  const meridiem = match[3] || null;
 
-  for (const segment of segments) {
-    const parts = segment.split(/\s+/);
-    if (parts.length < 2) continue;
+  if (minutes < 0 || minutes > 59) return null;
 
-    const dayPart = parts[0];
-    const timePart = parts.slice(1).join(' ').trim();
-
-    // Handle range like "mon-fri"
-    if (dayPart.includes('-')) {
-      const [startDay, endDay] = dayPart.split('-');
-      const allDays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-      const startFull = dayAbbrevMap[startDay];
-      const endFull = dayAbbrevMap[endDay];
-      if (!startFull || !endFull) continue;
-
-      const startIdx = allDays.indexOf(startFull);
-      const endIdx = allDays.indexOf(endFull);
-      if (startIdx === -1 || endIdx === -1) continue;
-
-      for (let i = startIdx; i <= endIdx; i++) {
-        result[allDays[i]] = timePart;
-      }
-    } else {
-      const fullDay = dayAbbrevMap[dayPart];
-      if (fullDay) {
-        result[fullDay] = timePart;
-      }
-    }
+  if (meridiem) {
+    if (hours < 1 || hours > 12) return null;
+    if (meridiem === 'pm' && hours !== 12) hours += 12;
+    if (meridiem === 'am' && hours === 12) hours = 0;
+  } else {
+    if (hours < 0 || hours > 23) return null;
   }
 
-  return result;
+  return {
+    totalMinutes: hours * 60 + minutes,
+    formatted: `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`,
+  };
+}
+
+function parseTimeRangeValue(rawTime) {
+  const cleaned = String(rawTime || '').trim().toLowerCase().replace(/[.]+$/g, '').trim();
+  if (!cleaned) return null;
+
+  if (cleaned === 'closed' || cleaned === 'off' || cleaned === 'close' || cleaned === 'none') {
+    return 'closed';
+  }
+
+  // Split on "-", "–", "—", or "to"
+  const parts = cleaned.split(/\s*(?:[-–—]|\bto\b)\s*/).filter(Boolean);
+  if (parts.length !== 2) return null;
+
+  const open = parseSingleClockTime(parts[0]);
+  const close = parseSingleClockTime(parts[1]);
+  if (!open || !close) return null;
+  if (open.totalMinutes >= close.totalMinutes) return null;
+
+  return `${open.formatted}-${close.formatted}`;
+}
+
+function parseWorkingHoursInput(input, baseHours = DEFAULT_WORKING_HOURS) {
+  const raw = String(input || '').trim();
+  if (!raw) {
+    return { valid: false, error: 'Please enter your working hours.' };
+  }
+
+  const allDays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+  const dayAbbrevMap = {
+    mon: 'monday', monday: 'monday',
+    tue: 'tuesday', tues: 'tuesday', tuesday: 'tuesday',
+    wed: 'wednesday', weds: 'wednesday', wednesday: 'wednesday',
+    thu: 'thursday', thur: 'thursday', thurs: 'thursday', thursday: 'thursday',
+    fri: 'friday', friday: 'friday',
+    sat: 'saturday', saturday: 'saturday',
+    sun: 'sunday', sunday: 'sunday',
+  };
+
+  const result = { ...(baseHours || DEFAULT_WORKING_HOURS) };
+  const segments = raw
+    .split(/[,;\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (segments.length === 0) {
+    return { valid: false, error: 'Please enter at least one day and opening time.' };
+  }
+
+  let matchedSegments = 0;
+
+  for (const segment of segments) {
+    // Normalize spaces around day range dashes like "mon - fri 8am-6pm" -> "mon-fri 8am-6pm"
+    const normalized = segment
+      .replace(/:/g, (m, offset, str) => {
+        // Keep colons inside clock times (digit:digit), replace label colons like "Mon-Fri:" with space
+        const prev = str[offset - 1];
+        const next = str[offset + 1];
+        return /\d/.test(prev || '') && /\d/.test(next || '') ? ':' : ' ';
+      })
+      .replace(/\b(mon(?:day)?|tue(?:s|sday)?|wed(?:s|nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\s*(?:[-–—]|\bto\b)\s*(mon(?:day)?|tue(?:s|sday)?|wed(?:s|nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/gi, '$1-$2')
+      .trim();
+
+    const parts = normalized.split(/\s+/);
+    if (parts.length < 2) {
+      return { valid: false, error: `Could not read "${segment}". Include both day(s) and time (e.g. mon-fri 8am-6pm).` };
+    }
+
+    const dayToken = parts[0].toLowerCase();
+    const timeRaw = parts.slice(1).join(' ').trim();
+    const parsedTime = parseTimeRangeValue(timeRaw);
+
+    if (!parsedTime) {
+      return {
+        valid: false,
+        error: `Invalid time "${timeRaw}" in "${segment}". Use a valid range like 8am-6pm, 08:00-18:00, or closed (opening time must be before closing time).`,
+      };
+    }
+
+    let targetDays = [];
+    if (dayToken === 'weekdays') {
+      targetDays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'];
+    } else if (dayToken === 'weekend' || dayToken === 'weekends') {
+      targetDays = ['saturday', 'sunday'];
+    } else if (dayToken === 'daily' || dayToken === 'everyday' || dayToken === 'all') {
+      targetDays = [...allDays];
+    } else if (dayToken.includes('-')) {
+      const [startDay, endDay] = dayToken.split('-');
+      const startFull = dayAbbrevMap[startDay];
+      const endFull = dayAbbrevMap[endDay];
+      if (!startFull || !endFull) {
+        return { valid: false, error: `Unrecognized day range "${dayToken}".` };
+      }
+      const startIdx = allDays.indexOf(startFull);
+      const endIdx = allDays.indexOf(endFull);
+      if (startIdx <= endIdx) {
+        targetDays = allDays.slice(startIdx, endIdx + 1);
+      } else {
+        targetDays = [...allDays.slice(startIdx), ...allDays.slice(0, endIdx + 1)];
+      }
+    } else {
+      const fullDay = dayAbbrevMap[dayToken];
+      if (!fullDay) {
+        return { valid: false, error: `Unrecognized day "${parts[0]}". Use days like mon, tue, mon-fri, sat, sun.` };
+      }
+      targetDays = [fullDay];
+    }
+
+    for (const day of targetDays) {
+      result[day] = parsedTime;
+    }
+    matchedSegments++;
+  }
+
+  if (matchedSegments === 0) {
+    return { valid: false, error: 'Please specify valid working hours.' };
+  }
+
+  const hasOpenDay = allDays.some((d) => result[d] !== 'closed');
+  if (!hasOpenDay) {
+    return { valid: false, error: 'Your salon must be open at least one day of the week.' };
+  }
+
+  return { valid: true, workingHours: result };
 }
 
 async function handlePaymentConfirmation(phone, tenant, body) {
@@ -1309,7 +1664,7 @@ async function startEditService(phone, tenant, serviceIdOrName = null) {
     }
 
     if (!service) {
-      const serviceList = services.map((s, i) => `${i + 1}. ${s.name} (${s.duration_minutes} min, $${s.price})`).join('\n');
+      const serviceList = services.map((s, i) => `${formatEmojiNumber(i + 1)} ${s.name} (${s.duration_minutes} min, $${s.price})`).join('\n');
       return sendMessage(
         phone,
         `❌ Service "${arg}" not found.\n\n` +
@@ -1343,12 +1698,12 @@ async function startEditService(phone, tenant, serviceIdOrName = null) {
       `2️⃣ *Duration*\n` +
       `3️⃣ *Price*\n` +
       `4️⃣ *Multiple fields*\n\n` +
-      `Type the number, *BACK* to return to menu, or *CANCEL* to abort.`
+      `Type the *NUMBER* to select. _Type *BACK* to return to menu, or *CANCEL* to abort._`
     );
   }
 
   // Show list of services to select from (numbered 1, 2, 3...)
-  const serviceList = services.map((s, i) => `${i + 1}. ${s.name} (${s.duration_minutes} min, $${s.price})`).join('\n');
+  const serviceList = services.map((s, i) => `${formatEmojiNumber(i + 1)} ${s.name} (${s.duration_minutes} min, $${s.price})`).join('\n');
 
   return sendMessage(
     phone,
@@ -1432,7 +1787,10 @@ async function handleEditServiceSelectField(phone, body, session, tenant) {
     return sendMessage(phone, `✏️ Let's edit all fields.\n\nCurrent name: *${ctx.edit_service_name}*\nEnter the new service name (or type *SAME* to keep it):\n\n_Type *BACK* to return to menu_`);
   }
 
-  return sendMessage(phone, '❌ Invalid option. Type 1-4, *BACK* to return to menu, or *CANCEL* to abort.');
+  return sendMessage(
+    phone,
+    formatInvalidOptionMessage(4, '_Type *BACK* to return to menu, or *CANCEL* to abort._')
+  );
 }
 
 async function handleEditServiceName(phone, body, session, tenant) {
@@ -1445,7 +1803,7 @@ async function handleEditServiceName(phone, body, session, tenant) {
       state: 'edit_service_select_field',
       context: { ...ctx },
     });
-    return sendMessage(phone, `✏️ *Editing Service: ${ctx.edit_service_name}*\n\nWhat would you like to edit?\n\n1️⃣ *Name*\n2️⃣ *Duration*\n3️⃣ *Price*\n4️⃣ *Multiple fields*\n\nType the number, *BACK* to return to menu, or *CANCEL* to abort.`);
+    return sendMessage(phone, `✏️ *Editing Service: ${ctx.edit_service_name}*\n\nWhat would you like to edit?\n\n1️⃣ *Name*\n2️⃣ *Duration*\n3️⃣ *Price*\n4️⃣ *Multiple fields*\n\nType the *NUMBER* to select. _Type *BACK* to return to menu, or *CANCEL* to abort._`);
   }
 
   if (newName.length < 2) {
@@ -1472,7 +1830,7 @@ async function handleEditServiceDuration(phone, body, session, tenant) {
       state: 'edit_service_select_field',
       context: { ...ctx },
     });
-    return sendMessage(phone, `✏️ *Editing Service: ${ctx.edit_service_name}*\n\nWhat would you like to edit?\n\n1️⃣ *Name*\n2️⃣ *Duration*\n3️⃣ *Price*\n4️⃣ *Multiple fields*\n\nType the number, *BACK* to return to menu, or *CANCEL* to abort.`);
+    return sendMessage(phone, `✏️ *Editing Service: ${ctx.edit_service_name}*\n\nWhat would you like to edit?\n\n1️⃣ *Name*\n2️⃣ *Duration*\n3️⃣ *Price*\n4️⃣ *Multiple fields*\n\nType the *NUMBER* to select. _Type *BACK* to return to menu, or *CANCEL* to abort._`);
   }
 
   if (isNaN(minutes) || minutes < 5 || minutes > 480) {
@@ -1499,7 +1857,7 @@ async function handleEditServicePrice(phone, body, session, tenant) {
       state: 'edit_service_select_field',
       context: { ...ctx },
     });
-    return sendMessage(phone, `✏️ *Editing Service: ${ctx.edit_service_name}*\n\nWhat would you like to edit?\n\n1️⃣ *Name*\n2️⃣ *Duration*\n3️⃣ *Price*\n4️⃣ *Multiple fields*\n\nType the number, *BACK* to return to menu, or *CANCEL* to abort.`);
+    return sendMessage(phone, `✏️ *Editing Service: ${ctx.edit_service_name}*\n\nWhat would you like to edit?\n\n1️⃣ *Name*\n2️⃣ *Duration*\n3️⃣ *Price*\n4️⃣ *Multiple fields*\n\nType the *NUMBER* to select. _Type *BACK* to return to menu, or *CANCEL* to abort._`);
   }
 
   if (isNaN(price) || price < 0) {
@@ -1526,7 +1884,7 @@ async function handleEditServiceMultiName(phone, body, session, tenant) {
       state: 'edit_service_select_field',
       context: { ...ctx },
     });
-    return sendMessage(phone, `✏️ *Editing Service: ${ctx.edit_service_name}*\n\nWhat would you like to edit?\n\n1️⃣ *Name*\n2️⃣ *Duration*\n3️⃣ *Price*\n4️⃣ *Multiple fields*\n\nType the number, *BACK* to return to menu, or *CANCEL* to abort.`);
+    return sendMessage(phone, `✏️ *Editing Service: ${ctx.edit_service_name}*\n\nWhat would you like to edit?\n\n1️⃣ *Name*\n2️⃣ *Duration*\n3️⃣ *Price*\n4️⃣ *Multiple fields*\n\nType the *NUMBER* to select. _Type *BACK* to return to menu, or *CANCEL* to abort._`);
   }
 
   const newName = lowerInput === 'same' ? ctx.edit_service_name : input;
@@ -1648,7 +2006,7 @@ async function listPendingApprovals(phone, tenant) {
     const statusLabel = a.status === 'pending_approval' ? '🔍 POP Received (Needs Review)' : '⏳ Awaiting Client POP';
     const refLine = a.pop_reference ? `\n   📝 POP: ${a.pop_reference.substring(0, 100)}` : '';
     return (
-      `${i + 1}. *#${a.id}* — ${a.client_name} (${a.service_name || 'Service'})\n` +
+      `${formatEmojiNumber(i + 1)} *#${a.id}* — ${a.client_name} (${a.service_name || 'Service'})\n` +
       `   📅 ${formatDateLong(dateStr)} at ${timeStr} | 💰 ${formatCurrency(a.deposit_amount || 0)}\n` +
       `   ${statusLabel}${refLine}`
     );

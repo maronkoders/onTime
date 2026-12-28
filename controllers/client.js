@@ -3,11 +3,12 @@ const serviceModel = require('../models/service');
 const subscriptionFeeModel = require('../models/subscriptionFee');
 const appointmentModel = require('../models/appointment');
 const clientModel = require('../models/client');
+const systemSettingsModel = require('../models/systemSettings');
 const sessionService = require('../services/session');
 const scheduler = require('../services/scheduler');
 const { sendMessage, sendImage, sendDocument } = require('../services/whatsapp');
 const { trackPendingPaymentHold } = require('../services/notifications');
-const { formatCurrency, formatServiceTable, generateBookingLink } = require('../utils/helpers');
+const { formatCurrency, formatEmojiNumber, formatInvalidOptionMessage, formatSalonName, formatServiceTable, generateBookingLink } = require('../utils/helpers');
 const {
   isValidDate,
   isDateInPast,
@@ -23,7 +24,23 @@ const {
 const logger = require('../utils/logger');
 
 async function handleClientMessage(phone, body, session) {
-  const lowerBody = body.toLowerCase().trim();
+  const lowerBody = (body || '').toLowerCase().trim().replace(/[.!?,]+$/g, '').trim();
+
+  // Global HELP precedence — never swallow "HELP" as a client name or invalid step input
+  if (lowerBody === 'help' && (!session || session.state !== 'menu')) {
+    const inFlowNote = session && session.state
+      ? `\n\n_You are currently in a booking flow — type *BACK* for the previous step or *CANCEL* to exit._`
+      : '';
+    return sendMessage(
+      phone,
+      `📖 *OnTime Client Help*\n\n` +
+      `📅 *BOOK <CODE>* — Start a booking (e.g. *BOOK 7K9P*)\n` +
+      `📋 *My appointment* — View your upcoming bookings\n` +
+      `🔄 *Reschedule* — Change an upcoming booking\n` +
+      `❌ *Cancel <id>* — Cancel a booking` +
+      inFlowNote
+    );
+  }
 
   // Check for "my appointment" command
   if (lowerBody === 'my appointment' || lowerBody === 'my appointments') {
@@ -61,7 +78,7 @@ async function handleClientMessage(phone, body, session) {
     phone,
     `👋 Welcome to *OnTime* — your salon booking assistant!\n\n` +
     `*For Clients:*\n` +
-    `📅 *Book* — Use the booking link from your salon to schedule an appointment\n` +
+    `📅 *Book <CODE>* — Ask your salon, hairdresser, or barber for their booking link or 4-character booking ID, then send e.g. *BOOK 7K9P*\n` +
     `📋 *My appointment* — View your upcoming bookings\n` +
     `❌ *Cancel <id>* — Cancel a booking\n\n` +
     `*For Salon Owners:*\n` +
@@ -151,10 +168,10 @@ async function startBooking(phone, bookingCode) {
     message += `   📅 ${formatDateLong(dateStr)} at ${timeStr}\n\n`;
     message += `You can only have one active appointment at a time.\n\n`;
     message += `*Options:*\n`;
-    message += `1 - Reschedule - Change your appointment date/time\n`;
-    message += `2 - Cancel - Cancel your current appointment\n`;
-    message += `3 - My appointment - View details\n\n`;
-    message += `Type the number to proceed.`;
+    message += `1️⃣ *Reschedule* - Change your appointment date/time\n`;
+    message += `2️⃣ *Cancel* - Cancel your current appointment\n`;
+    message += `3️⃣ *My appointment* - View details\n\n`;
+    message += `Type the *NUMBER* to select.`;
 
     // Set menu state so they can use the options
     await sessionService.setSession(phone, {
@@ -166,6 +183,7 @@ async function startBooking(phone, bookingCode) {
         returning_client: true,
         has_upcoming_appointment: true,
         upcoming_appointment: existingAppointment,
+        menu_option_count: 3,
       },
     });
 
@@ -198,7 +216,7 @@ async function startBooking(phone, bookingCode) {
 
     return sendMessage(
       phone,
-      `👋 *Welcome back, ${clientName}!* 💇\n\nGreat to see you again at *${tenant.name}*!\n\nPlease choose a service by typing the *NUMBER*:\n\n${table}\n\n_Type *BACK* to change your name_`
+      `👋 *Welcome back, ${clientName}!* 💇\n\nGreat to see you again at *${formatSalonName(tenant.name)}*!\n\nPlease choose a service:\n\n${table}\n\nType the *NUMBER* to select.\n_Type *BACK* to change your name_`
     );
   }
 
@@ -215,7 +233,7 @@ async function startBooking(phone, bookingCode) {
 
   return sendMessage(
     phone,
-    `Welcome to *${tenant.name}*! 💇\n📍 ${tenant.location || 'Location not set'}\n\nLet's book your appointment. What is your *name*?`
+    `Welcome to *${formatSalonName(tenant.name)}*! 💇\n📍 ${tenant.location || 'Location not set'}\n\nLet's book your appointment. What is your *name*?`
   );
 }
 
@@ -269,7 +287,7 @@ async function handleName(phone, body, session) {
 
   return sendMessage(
     phone,
-    `Hi *${name}*! 👋\n\nPlease choose a service by typing the *NUMBER*:\n\n${table}\n\n_Type *BACK* to change your name_`
+    `Hi *${name}*! 👋\n\nPlease choose a service:\n\n${table}\n\nType the *NUMBER* to select.\n_Type *BACK* to change your name_`
   );
 }
 
@@ -290,10 +308,7 @@ async function handleServiceSelection(phone, body, session) {
   }
 
   if (!selectedService) {
-    return sendMessage(
-      phone,
-      `❌ Please select a valid service number (1-${services.length}).`
-    );
+    return sendMessage(phone, formatInvalidOptionMessage(services.length));
   }
 
   // Build list of next 25 open days with available slots for the calendar picker
@@ -322,7 +337,7 @@ async function handleServiceSelection(phone, body, session) {
 
   return sendMessage(
     phone,
-    `You selected: *${selectedService.name}* (${selectedService.duration_minutes} min, ${formatCurrency(selectedService.price)})\n\n📅 *Pick a date:*\n\n${calendar}\n\nReply with the *NUMBER* for available dates.\n_Type *BACK* to change your service_`
+    `You selected: *${selectedService.name}* (${selectedService.duration_minutes} min, ${formatCurrency(selectedService.price)})\n\n📅 *Pick a date:*\n\n${calendar}\n\nType the *NUMBER* to select.\n_Type *BACK* to change your service_`
   );
 }
 
@@ -343,11 +358,7 @@ async function handleDateSelection(phone, body, session) {
   }
 
   if (!isValidDate(dateStr)) {
-    const invalidNum = parseInt(body.trim(), 10);
-    const errorMsg = isNaN(invalidNum)
-      ? '❌ Invalid input. Please pick a number from the list.'
-      : `❌ Entered number not valid (${invalidNum}). Please pick a number from the list.`;
-    return sendMessage(phone, errorMsg);
+    return sendMessage(phone, formatInvalidOptionMessage(dateOptions.length));
   }
 
   if (isDateInPast(dateStr)) {
@@ -381,7 +392,7 @@ async function handleDateSelection(phone, body, session) {
   }
 
   // Format slots as vertical numbered list (like dates)
-  const slotLines = slots.map((slot, i) => `${i + 1}. ${slot}`);
+  const slotLines = slots.map((slot, i) => `${formatEmojiNumber(i + 1)} ${slot}`);
 
   await sessionService.updateSession(phone, {
     state: 'awaiting_time',
@@ -406,10 +417,7 @@ async function handleTimeSelection(phone, body, session) {
   const num = parseInt(input, 10);
 
   if (isNaN(num) || num < 1 || num > slots.length) {
-    return sendMessage(
-      phone,
-      `❌ Please select a valid time slot. Type a number from 1 to ${slots.length}.`
-    );
+    return sendMessage(phone, formatInvalidOptionMessage(slots.length));
   }
 
   const selectedTime = slots[num - 1];
@@ -431,8 +439,8 @@ async function handleTimeSelection(phone, body, session) {
     ? `💳 Deposit Required: *${formatCurrency(requiredDeposit)}* _(to confirm slot)_\n`
     : '';
   const confirmOptionLabel = requiredDeposit > 0
-    ? '1 - Reserve slot & view payment details'
-    : '1 - Confirm booking';
+    ? '1️⃣ *Reserve slot & view payment details*'
+    : '1️⃣ *Confirm booking*';
 
   return sendMessage(
     phone,
@@ -446,9 +454,9 @@ async function handleTimeSelection(phone, body, session) {
     `⏱️ Duration: ${session.context.selected_service_duration} min\n\n` +
     `*Options:*\n` +
     `${confirmOptionLabel}\n` +
-    `2 - Cancel booking\n` +
-    `3 - Go back - Change time\n\n` +
-    `Type the number to proceed.`
+    `2️⃣ *Cancel booking*\n` +
+    `3️⃣ *Go back* - Change time\n\n` +
+    `Type the *NUMBER* to select.`
   );
 }
 
@@ -469,7 +477,7 @@ async function handleConfirmation(phone, body, session) {
   }
 
   if (input !== '1') {
-    return sendMessage(phone, '❌ Please type *1* to confirm, *2* to cancel, or *3* to go back.');
+    return sendMessage(phone, formatInvalidOptionMessage(3));
   }
 
   const ctx = session.context;
@@ -606,10 +614,10 @@ async function handleConfirmation(phone, body, session) {
       `📅 ${formatDateLong(ctx.selected_date)} at ${ctx.selected_time}\n` +
       `🆔 Appointment #${appointment.id}\n\n` +
       `*What's next?*\n` +
-      `1 - My appointment - View details\n` +
-      `2 - Reschedule - Change date/time\n` +
-      `3 - Help - All options\n\n` +
-      `Type the number to proceed.\n\n` +
+      `1️⃣ *My appointment* - View details\n` +
+      `2️⃣ *Reschedule* - Change date/time\n` +
+      `3️⃣ *Help* - All options\n\n` +
+      `Type the *NUMBER* to select.\n\n` +
       `Thank you! See you then! 🎉`
     );
   } catch (err) {
@@ -763,7 +771,7 @@ async function showClientAppointments(phone) {
         : a.status === 'pending_approval'
           ? '🔍 Payment Under Review'
           : '✅ Confirmed';
-    return `${i + 1}. *${a.service_name || 'Service'}* at *${a.salon_name}*\n   📅 ${formatDateLong(dateStr)} at ${timeStr}\n   📌 Status: ${statusBadge}\n   🆔 ID: #${a.id}`;
+    return `${formatEmojiNumber(i + 1)} *${a.service_name || 'Service'}* at *${a.salon_name}*\n   📅 ${formatDateLong(dateStr)} at ${timeStr}\n   📌 Status: ${statusBadge}\n   🆔 ID: #${a.id}`;
   });
 
   return sendMessage(
@@ -858,9 +866,9 @@ function formatDateCalendar(availableDates, unavailableDates = []) {
   const lines = [];
   let num = 1;
 
-  // Show available dates with numbers
+  // Show available dates with uniform keycap emoji numbers
   availableDates.forEach((opt) => {
-    lines.push(`${num}. ${opt.label}`);
+    lines.push(`${formatEmojiNumber(num)} ${opt.label}`);
     num++;
   });
 
@@ -899,7 +907,7 @@ async function handleGoBack(phone, session) {
       const table = formatServiceTable(services);
       return sendMessage(
         phone,
-        `Going back...\n\nHi *${ctx.client_name}*! 👋\n\nPlease choose a service by typing the *NUMBER*:\n\n${table}\n\n_Type *BACK* to change your name_`
+        `Going back...\n\nHi *${ctx.client_name}*! 👋\n\nPlease choose a service:\n\n${table}\n\nType the *NUMBER* to select.\n_Type *BACK* to change your name_`
       );
     }
     case 'awaiting_date': {
@@ -921,12 +929,12 @@ async function handleGoBack(phone, session) {
 
       return sendMessage(
         phone,
-        `Going back...\n\n📅 *Pick a date:*\n\n${calendar}\n\nReply with the *NUMBER* for available dates.\n_Type *BACK* to change your service_`
+        `Going back...\n\n📅 *Pick a date:*\n\n${calendar}\n\nType the *NUMBER* to select.\n_Type *BACK* to change your service_`
       );
     }
     case 'awaiting_time': {
       const slots = ctx.available_slots || [];
-      const slotLines = slots.map((slot, i) => `${i + 1}. ${slot}`);
+      const slotLines = slots.map((slot, i) => `${formatEmojiNumber(i + 1)} ${slot}`);
       return sendMessage(
         phone,
         `Going back...\n\n📅 Available slots on *${formatDateLong(ctx.selected_date)}*:\n\n${slotLines.join('\n')}\n\nType the *NUMBER* to select.\n_Type *BACK* to change your date_`
@@ -959,10 +967,10 @@ async function showReturningClientMenu(phone, client, hasUpcoming, upcomingAppt)
     message += `   📅 ${formatDateLong(dateStr)} at ${timeStr}\n`;
     message += statusLine + `\n`;
     message += `*What would you like to do?*\n\n`;
-    message += `1 - See my appointment - View details\n`;
-    message += `2 - Reschedule - Change date/time\n`;
-    message += `3 - Cancel - Cancel booking\n`;
-    message += `4 - Book another - New appointment with ${upcomingAppt.salon_name}\n`;
+    message += `1️⃣ *See my appointment* - View details\n`;
+    message += `2️⃣ *Reschedule* - Change date/time\n`;
+    message += `3️⃣ *Cancel* - Cancel booking\n`;
+    message += `4️⃣ *Book another* - New appointment with ${upcomingAppt.salon_name}\n`;
   } else {
     message += `You have no upcoming appointments.\n\n`;
     message += `*What would you like to do?*\n\n`;
@@ -971,7 +979,7 @@ async function showReturningClientMenu(phone, client, hasUpcoming, upcomingAppt)
       const tenant = await tenantModel.findById(client.preferred_tenant_id);
       if (tenant) {
         const bookingLink = generateBookingLink(process.env.BOT_PHONE_NUMBER, tenant.booking_code);
-        message += `1 - Book appointment with ${tenant.name}\n`;
+        message += `1️⃣ *Book appointment with ${tenant.name}*\n`;
         message += `   ${bookingLink}\n\n`;
       }
     }
@@ -979,44 +987,29 @@ async function showReturningClientMenu(phone, client, hasUpcoming, upcomingAppt)
     message += `Or type a salon booking code to book with a different salon.\n`;
   }
 
-  message += `\n_Type *HELP* for more options_`;
+  message += `\nType the *NUMBER* to select.\n_Type *HELP* for more options_`;
 
   return sendMessage(phone, message);
 }
 
 async function handleReturningClientMenu(phone, body, session) {
   const input = body.trim();
-  const ctx = session.context;
+  const ctx = session.context || {};
+  const maxOptions = ctx.menu_option_count || (ctx.has_upcoming_appointment ? 4 : 1);
 
-  // Option 1: See my appointment
-  if (input === '1') {
-    return showClientAppointments(phone);
-  }
-
-  // Option 2: Reschedule
-  if (input === '2') {
-    return startReschedule(phone);
-  }
-
-  // Option 3: Cancel
-  if (input === '3') {
-    // Get active/pending appointment to cancel
-    const upcoming = await appointmentModel.findActiveBookingByClientPhone(phone);
-    if (upcoming) {
-      return cancelClientAppointment(phone, upcoming.id.toString());
-    }
-    return sendMessage(phone, '❌ No upcoming appointment to cancel.');
-  }
-
-  // Option 4: Book another / Book appointment
-  if (input === '4') {
-    if (session.tenant_id) {
-      const tenant = await tenantModel.findById(session.tenant_id);
-      if (tenant) {
-        return startBooking(phone, tenant.booking_code);
-      }
-    }
-    return sendMessage(phone, 'Please provide a booking code to book an appointment.\nExample: *BOOK K7M4*');
+  // Help
+  if (input.toLowerCase() === 'help') {
+    return sendMessage(
+      phone,
+      `📖 *OnTime Client Help*\n\n` +
+      `*Options:*\n` +
+      `1️⃣ *See my appointment* - View upcoming appointment\n` +
+      `2️⃣ *Reschedule* - Change date/time\n` +
+      `3️⃣ *Cancel* - Cancel appointment\n` +
+      `4️⃣ *Book another* - Book new appointment\n` +
+      `BOOK <code> - Book with a different salon\n\n` +
+      `Type the *NUMBER* to select.`
+    );
   }
 
   // Handle booking code input
@@ -1027,23 +1020,47 @@ async function handleReturningClientMenu(phone, body, session) {
     }
   }
 
-  // Help
-  if (input.toLowerCase() === 'help') {
-    return sendMessage(
-      phone,
-      `📖 *OnTime Client Help*\n\n` +
-      `*Options:*\n` +
-      `1 - See my appointment - View upcoming appointment\n` +
-      `2 - Reschedule - Change date/time\n` +
-      `3 - Cancel - Cancel appointment\n` +
-      `4 - Book another - Book new appointment\n` +
-      `BOOK <code> - Book with a different salon\n\n` +
-      `Type the number to select an option.`
-    );
+  const num = parseInt(input, 10);
+  if (isNaN(num) || String(num) !== input || num < 1 || num > maxOptions) {
+    return sendMessage(phone, formatInvalidOptionMessage(maxOptions));
   }
 
-  // Invalid input
-  return sendMessage(phone, '❌ Invalid option. Please type a number (1-4) or *HELP* for options.');
+  // Option 1: See my appointment (or Book appointment if no upcoming)
+  if (num === 1) {
+    if (!ctx.has_upcoming_appointment && session.tenant_id) {
+      const tenant = await tenantModel.findById(session.tenant_id);
+      if (tenant) return startBooking(phone, tenant.booking_code);
+    }
+    return showClientAppointments(phone);
+  }
+
+  // Option 2: Reschedule
+  if (num === 2) {
+    return startReschedule(phone);
+  }
+
+  // Option 3: Cancel
+  if (num === 3) {
+    // Get active/pending appointment to cancel
+    const upcoming = await appointmentModel.findActiveBookingByClientPhone(phone);
+    if (upcoming) {
+      return cancelClientAppointment(phone, upcoming.id.toString());
+    }
+    return sendMessage(phone, '❌ No upcoming appointment to cancel.');
+  }
+
+  // Option 4: Book another / Book appointment
+  if (num === 4) {
+    if (session.tenant_id) {
+      const tenant = await tenantModel.findById(session.tenant_id);
+      if (tenant) {
+        return startBooking(phone, tenant.booking_code);
+      }
+    }
+    return sendMessage(phone, 'Please provide a booking code to book an appointment.\nExample: *BOOK K7M4*');
+  }
+
+  return sendMessage(phone, formatInvalidOptionMessage(maxOptions));
 }
 
 // --- Rescheduling ---
@@ -1062,20 +1079,24 @@ async function startReschedule(phone) {
     return sendMessage(phone, '❌ You have no upcoming appointments to reschedule.');
   }
 
-  // Check reschedule limit (max 3 times)
+  // Check configurable reschedule limit
+  const maxReschedules = await systemSettingsModel.getMaxReschedules();
   const rescheduleCount = upcoming.reschedule_count || 0;
-  const remainingReschedules = 3 - rescheduleCount;
+  const remainingReschedules = maxReschedules - rescheduleCount;
 
   if (remainingReschedules <= 0) {
+    const limitReason = maxReschedules === 0
+      ? 'Rescheduling is currently disabled.'
+      : `This appointment has already been rescheduled ${rescheduleCount} ${rescheduleCount === 1 ? 'time' : 'times'} (limit: ${maxReschedules}).`;
     return sendMessage(
       phone,
       `❌ *Reschedule Limit Reached*\n\n` +
-      `This appointment has already been rescheduled 3 times.\n` +
+      `${limitReason}\n` +
       `You cannot reschedule anymore.\n\n` +
       `*Options:*\n` +
-      `1 - Keep your current appointment\n` +
-      `2 - Cancel this appointment and book a new one\n\n` +
-      `Type the number to proceed.`
+      `1️⃣ *Keep your current appointment*\n` +
+      `2️⃣ *Cancel this appointment and book a new one*\n\n` +
+      `Type the *NUMBER* to select.`
     );
   }
 
@@ -1121,9 +1142,9 @@ async function startReschedule(phone) {
     phone,
     `📅 *Reschedule Appointment*\n\n` +
     `Current: ${upcoming.service_name} on ${formatDateLong(dateStr)} at ${timeStr}\n` +
-    `Reschedules used: ${rescheduleCount}/3\n\n` +
+    `Reschedules used: ${rescheduleCount}/${maxReschedules}\n\n` +
     `Select a new date:\n${calendar}\n\n` +
-    `Reply with the *NUMBER* for available dates.`
+    `Type the *NUMBER* to select.`
   );
 }
 
@@ -1167,11 +1188,7 @@ async function handleRescheduleDate(phone, body, session) {
   }
 
   if (!isValidDate(dateStr)) {
-    const invalidNum = parseInt(body.trim(), 10);
-    const errorMsg = isNaN(invalidNum)
-      ? '❌ Invalid input. Please pick a number from the list.'
-      : `❌ Entered number not valid (${invalidNum}). Please pick a number from the list.`;
-    return sendMessage(phone, errorMsg);
+    return sendMessage(phone, formatInvalidOptionMessage(dateOptions.length));
   }
 
   if (isDateInPast(dateStr)) {
@@ -1205,7 +1222,7 @@ async function handleRescheduleDate(phone, body, session) {
   }
 
   // Format slots as vertical numbered list
-  const slotLines = slots.map((slot, i) => `${i + 1}. ${slot}`);
+  const slotLines = slots.map((slot, i) => `${formatEmojiNumber(i + 1)} ${slot}`);
 
   await sessionService.updateSession(phone, {
     state: 'reschedule_time',
@@ -1229,10 +1246,7 @@ async function handleRescheduleTime(phone, body, session) {
   const num = parseInt(input, 10);
 
   if (isNaN(num) || num < 1 || num > slots.length) {
-    return sendMessage(
-      phone,
-      `❌ Please select a valid time slot. Type a number from 1 to ${slots.length}.`
-    );
+    return sendMessage(phone, formatInvalidOptionMessage(slots.length));
   }
 
   const selectedTime = slots[num - 1];
@@ -1254,9 +1268,9 @@ async function handleRescheduleTime(phone, body, session) {
     `New Date: *${formattedDate}*\n` +
     `New Time: *${selectedTime}*\n\n` +
     `*Options:*\n` +
-    `1 - Confirm reschedule\n` +
-    `2 - Cancel reschedule\n\n` +
-    `Type the number to proceed.`
+    `1️⃣ *Confirm reschedule*\n` +
+    `2️⃣ *Cancel reschedule*\n\n` +
+    `Type the *NUMBER* to select.`
   );
 }
 
@@ -1294,11 +1308,13 @@ async function handleRescheduleConfirm(phone, body, session) {
 
     logger.info(`[RESCHEDULE DEBUG] newEndTimeUTC: ${newEndTimeUTC.toISOString()}`);
 
-    // Update the appointment
+    // Update the appointment using configurable limit
+    const maxReschedules = await systemSettingsModel.getMaxReschedules();
     const updated = await appointmentModel.reschedule(ctx.reschedule_appointment_id, {
       newDate: ctx.selected_date,
       newStartTime: newStartTimeUTC.toISOString(),
       newEndTime: newEndTimeUTC.toISOString(),
+      maxReschedules,
     });
 
     if (!updated) {
@@ -1335,10 +1351,10 @@ async function handleRescheduleConfirm(phone, body, session) {
       let message = `✅ *Appointment Rescheduled!*\n\n`;
       message += `📅 ${formatDateLong(ctx.selected_date)} at ${ctx.selected_time}\n\n`;
       message += `What would you like to do next?\n\n`;
-      message += `1 - See my appointment\n`;
-      message += `2 - Reschedule\n`;
-      message += `3 - Cancel\n`;
-      message += `4 - Book another\n`;
+      message += `1️⃣ *See my appointment*\n`;
+      message += `2️⃣ *Reschedule*\n`;
+      message += `3️⃣ *Cancel*\n`;
+      message += `4️⃣ *Book another*\n`;
 
       // Set menu state
       await sessionService.setSession(phone, {
@@ -1353,7 +1369,7 @@ async function handleRescheduleConfirm(phone, body, session) {
         },
       });
 
-      message += `\nType the number to proceed.`;
+      message += `\nType the *NUMBER* to select.`;
 
       return sendMessage(phone, message);
     }

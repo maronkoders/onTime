@@ -1,6 +1,7 @@
 const express = require('express');
 const path = require('path');
 const messageEmitter = require('../services/messageEmitter');
+const sessionService = require('../services/session');
 const { normalizePhone } = require('../utils/helpers');
 const logger = require('../utils/logger');
 
@@ -9,6 +10,23 @@ const router = express.Router();
 // Serve the simulator UI
 router.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'simulator.html'));
+});
+
+// Clear the active WhatsApp user session for a phone number (staging/dev testing helper)
+router.post('/session/clear', express.json(), async (req, res) => {
+  const { phone } = req.body || {};
+  if (!phone || !String(phone).trim()) {
+    return res.status(400).json({ error: 'phone is required' });
+  }
+  try {
+    const normalizedPhone = normalizePhone(String(phone).trim());
+    await sessionService.clearSession(normalizedPhone);
+    logger.info(`Simulator session cleared for ${normalizedPhone}`);
+    return res.json({ ok: true, phone: normalizedPhone });
+  } catch (err) {
+    logger.error(`Failed clearing simulator session: ${err.message}`);
+    return res.status(500).json({ error: err.message });
+  }
 });
 
 // SSE endpoint — streams outgoing bot messages (including simulated POP images) to the web UI
@@ -27,6 +45,40 @@ router.get('/events', (req, res) => {
 
   req.on('close', () => {
     messageEmitter.off('outgoing', onMessage);
+  });
+});
+
+// Recent server/simulator logs (JSON, gated behind Super Admin in server.js)
+router.get('/logs', (req, res) => {
+  const level = req.query.level || 'all';
+  const limit = parseInt(req.query.limit, 10) || 100;
+  const logs = logger.getRecentLogs({ level, limit });
+  const counts = logger.getLogCounts();
+  res.json({ logs, ...counts });
+});
+
+// Clear in-memory log buffer before a fresh test run
+router.post('/logs/clear', (req, res) => {
+  logger.clearLogs();
+  res.json({ ok: true });
+});
+
+// SSE endpoint — streams live server logs (info/warn/error) to the simulator UI
+router.get('/log-events', (req, res) => {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
+  });
+
+  const onLog = (entry) => {
+    res.write(`data: ${JSON.stringify(entry)}\n\n`);
+  };
+
+  logger.logEmitter.on('log', onLog);
+
+  req.on('close', () => {
+    logger.logEmitter.off('log', onLog);
   });
 });
 
@@ -58,11 +110,12 @@ router.post('/send', express.json({ limit: '12mb' }), async (req, res) => {
 
     const { routeMessage } = require('../controllers/webhook');
     const normalizedPhone = normalizePhone(phone);
+    logger.info(`Simulator incoming message from ${normalizedPhone}: ${text || '[media]'}`);
     await routeMessage(normalizedPhone, text, media);
 
     res.json({ ok: true });
   } catch (err) {
-    logger.error(`Simulator error: ${err.message}`);
+    logger.error(`Simulator error: ${err.message}`, { stack: err.stack });
     res.status(500).json({ error: err.message });
   }
 });

@@ -1,6 +1,7 @@
 const db = require('../config/db');
 
 const DEFAULT_TRIAL_PERIOD_DAYS = 14;
+const DEFAULT_MAX_RESCHEDULES = 3;
 
 /**
  * Get a setting value by key
@@ -62,6 +63,36 @@ async function setTrialPeriodDays(days) {
 }
 
 /**
+ * Get the maximum reschedules allowed per appointment
+ * @returns {number} Max reschedules (defaults to 3; 0 disables rescheduling)
+ */
+async function getMaxReschedules() {
+  const value = await getSetting('max_reschedules');
+  if (value === null || value === undefined || value === '') {
+    return DEFAULT_MAX_RESCHEDULES;
+  }
+  const limit = parseInt(value, 10);
+  return isNaN(limit) || limit < 0 ? DEFAULT_MAX_RESCHEDULES : limit;
+}
+
+/**
+ * Set the maximum reschedules allowed per appointment
+ * @param {number} limit - Max reschedules (0 to 50)
+ * @returns {object} The updated setting
+ */
+async function setMaxReschedules(limit) {
+  const limitNum = parseInt(limit, 10);
+  if (isNaN(limitNum) || limitNum < 0 || limitNum > 50) {
+    throw new Error('Reschedule limit must be a number between 0 and 50');
+  }
+  return await setSetting(
+    'max_reschedules',
+    limitNum.toString(),
+    'Maximum number of times a client can reschedule an appointment'
+  );
+}
+
+/**
  * Get all system settings
  * @returns {array} All settings
  */
@@ -77,6 +108,9 @@ module.exports = {
   setSetting,
   getTrialPeriodDays,
   setTrialPeriodDays,
+  getMaxReschedules,
+  setMaxReschedules,
   getAllSettings,
   DEFAULT_TRIAL_PERIOD_DAYS,
+  DEFAULT_MAX_RESCHEDULES,
 };

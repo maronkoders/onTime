@@ -2,6 +2,7 @@ const cron = require('node-cron');
 const tenantModel = require('../models/tenant');
 const appointmentModel = require('../models/appointment');
 const { sendMessage } = require('./whatsapp');
+const { formatEmojiNumber } = require('../utils/helpers');
 const { todayHarare, toHarareTime, formatTime, formatDateLong, HARARE_OFFSET_HOURS } = require('../utils/time');
 const logger = require('../utils/logger');
 
@@ -73,7 +74,7 @@ async function sendDailySchedules() {
           const lines = appointments.map((a, i) => {
             const hTime = toHarareTime(a.start_time);
             const time = formatTime(hTime);
-            return `${i + 1}. ${time} - ${a.service_name || 'Service'} (${a.client_name})`;
+            return `${formatEmojiNumber(i + 1)} ${time} - ${a.service_name || 'Service'} (${a.client_name})`;
           });
           message = `📋 *${tenant.name}* - Today's Appointments\n\n${lines.join('\n')}\n\nTotal: ${appointments.length} appointment(s)`;
         }

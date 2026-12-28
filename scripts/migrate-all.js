@@ -90,6 +90,11 @@ const migrations = [
     name: 'Service Provider Types & Barber Service Variations',
     file: 'migration_service_provider_types.sql',
     description: 'Adds admin-managed service provider types, tenant assignment, and service grouping metadata'
+  },
+  {
+    name: 'Tenant GPS Location Coordinates',
+    file: 'migration_tenant_gps_location.sql',
+    description: 'Adds latitude and longitude columns to tenants for WhatsApp shared GPS pins'
   }
 ];
 
