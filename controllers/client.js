@@ -7,7 +7,7 @@ const sessionService = require('../services/session');
 const scheduler = require('../services/scheduler');
 const { sendMessage, sendImage, sendDocument } = require('../services/whatsapp');
 const { trackPendingPaymentHold } = require('../services/notifications');
-const { formatCurrency, formatEmojiNumber, formatSalonName, formatServiceTable, generateBookingLink } = require('../utils/helpers');
+const { formatCurrency, formatEmojiNumber, formatInvalidOptionMessage, formatSalonName, formatServiceTable, generateBookingLink } = require('../utils/helpers');
 const {
   isValidDate,
   isDateInPast,
@@ -182,6 +182,7 @@ async function startBooking(phone, bookingCode) {
         returning_client: true,
         has_upcoming_appointment: true,
         upcoming_appointment: existingAppointment,
+        menu_option_count: 3,
       },
     });
 
@@ -306,10 +307,7 @@ async function handleServiceSelection(phone, body, session) {
   }
 
   if (!selectedService) {
-    return sendMessage(
-      phone,
-      `❌ Please select a valid service number (1-${services.length}).`
-    );
+    return sendMessage(phone, formatInvalidOptionMessage(services.length));
   }
 
   // Build list of next 25 open days with available slots for the calendar picker
@@ -359,11 +357,7 @@ async function handleDateSelection(phone, body, session) {
   }
 
   if (!isValidDate(dateStr)) {
-    const invalidNum = parseInt(body.trim(), 10);
-    const errorMsg = isNaN(invalidNum)
-      ? '❌ Invalid input. Please pick a number from the list.'
-      : `❌ Entered number not valid (${invalidNum}). Please pick a number from the list.`;
-    return sendMessage(phone, errorMsg);
+    return sendMessage(phone, formatInvalidOptionMessage(dateOptions.length));
   }
 
   if (isDateInPast(dateStr)) {
@@ -422,10 +416,7 @@ async function handleTimeSelection(phone, body, session) {
   const num = parseInt(input, 10);
 
   if (isNaN(num) || num < 1 || num > slots.length) {
-    return sendMessage(
-      phone,
-      `❌ Please select a valid time slot. Type a number from 1 to ${slots.length}.`
-    );
+    return sendMessage(phone, formatInvalidOptionMessage(slots.length));
   }
 
   const selectedTime = slots[num - 1];
@@ -485,7 +476,7 @@ async function handleConfirmation(phone, body, session) {
   }
 
   if (input !== '1') {
-    return sendMessage(phone, '❌ Please type *1* to confirm, *2* to cancel, or *3* to go back.');
+    return sendMessage(phone, formatInvalidOptionMessage(3));
   }
 
   const ctx = session.context;
@@ -1002,46 +993,8 @@ async function showReturningClientMenu(phone, client, hasUpcoming, upcomingAppt)
 
 async function handleReturningClientMenu(phone, body, session) {
   const input = body.trim();
-  const ctx = session.context;
-
-  // Option 1: See my appointment
-  if (input === '1') {
-    return showClientAppointments(phone);
-  }
-
-  // Option 2: Reschedule
-  if (input === '2') {
-    return startReschedule(phone);
-  }
-
-  // Option 3: Cancel
-  if (input === '3') {
-    // Get active/pending appointment to cancel
-    const upcoming = await appointmentModel.findActiveBookingByClientPhone(phone);
-    if (upcoming) {
-      return cancelClientAppointment(phone, upcoming.id.toString());
-    }
-    return sendMessage(phone, '❌ No upcoming appointment to cancel.');
-  }
-
-  // Option 4: Book another / Book appointment
-  if (input === '4') {
-    if (session.tenant_id) {
-      const tenant = await tenantModel.findById(session.tenant_id);
-      if (tenant) {
-        return startBooking(phone, tenant.booking_code);
-      }
-    }
-    return sendMessage(phone, 'Please provide a booking code to book an appointment.\nExample: *BOOK K7M4*');
-  }
-
-  // Handle booking code input
-  if (input.toLowerCase().startsWith('book ')) {
-    const code = body.substring(5).trim();
-    if (code) {
-      return startBooking(phone, code);
-    }
-  }
+  const ctx = session.context || {};
+  const maxOptions = ctx.menu_option_count || (ctx.has_upcoming_appointment ? 4 : 1);
 
   // Help
   if (input.toLowerCase() === 'help') {
@@ -1058,8 +1011,55 @@ async function handleReturningClientMenu(phone, body, session) {
     );
   }
 
-  // Invalid input
-  return sendMessage(phone, '❌ Invalid option. Please type a number (1-4) or *HELP* for options.');
+  // Handle booking code input
+  if (input.toLowerCase().startsWith('book ')) {
+    const code = body.substring(5).trim();
+    if (code) {
+      return startBooking(phone, code);
+    }
+  }
+
+  const num = parseInt(input, 10);
+  if (isNaN(num) || String(num) !== input || num < 1 || num > maxOptions) {
+    return sendMessage(phone, formatInvalidOptionMessage(maxOptions));
+  }
+
+  // Option 1: See my appointment (or Book appointment if no upcoming)
+  if (num === 1) {
+    if (!ctx.has_upcoming_appointment && session.tenant_id) {
+      const tenant = await tenantModel.findById(session.tenant_id);
+      if (tenant) return startBooking(phone, tenant.booking_code);
+    }
+    return showClientAppointments(phone);
+  }
+
+  // Option 2: Reschedule
+  if (num === 2) {
+    return startReschedule(phone);
+  }
+
+  // Option 3: Cancel
+  if (num === 3) {
+    // Get active/pending appointment to cancel
+    const upcoming = await appointmentModel.findActiveBookingByClientPhone(phone);
+    if (upcoming) {
+      return cancelClientAppointment(phone, upcoming.id.toString());
+    }
+    return sendMessage(phone, '❌ No upcoming appointment to cancel.');
+  }
+
+  // Option 4: Book another / Book appointment
+  if (num === 4) {
+    if (session.tenant_id) {
+      const tenant = await tenantModel.findById(session.tenant_id);
+      if (tenant) {
+        return startBooking(phone, tenant.booking_code);
+      }
+    }
+    return sendMessage(phone, 'Please provide a booking code to book an appointment.\nExample: *BOOK K7M4*');
+  }
+
+  return sendMessage(phone, formatInvalidOptionMessage(maxOptions));
 }
 
 // --- Rescheduling ---
@@ -1183,11 +1183,7 @@ async function handleRescheduleDate(phone, body, session) {
   }
 
   if (!isValidDate(dateStr)) {
-    const invalidNum = parseInt(body.trim(), 10);
-    const errorMsg = isNaN(invalidNum)
-      ? '❌ Invalid input. Please pick a number from the list.'
-      : `❌ Entered number not valid (${invalidNum}). Please pick a number from the list.`;
-    return sendMessage(phone, errorMsg);
+    return sendMessage(phone, formatInvalidOptionMessage(dateOptions.length));
   }
 
   if (isDateInPast(dateStr)) {
@@ -1245,10 +1241,7 @@ async function handleRescheduleTime(phone, body, session) {
   const num = parseInt(input, 10);
 
   if (isNaN(num) || num < 1 || num > slots.length) {
-    return sendMessage(
-      phone,
-      `❌ Please select a valid time slot. Type a number from 1 to ${slots.length}.`
-    );
+    return sendMessage(phone, formatInvalidOptionMessage(slots.length));
   }
 
   const selectedTime = slots[num - 1];
