@@ -127,6 +127,7 @@ async function routeMessage(phone, body = '', media = null, phoneAliases = []) {
       'awaiting_location',
       'awaiting_gps_location',
       'awaiting_working_hours',
+      'awaiting_custom_working_hours',
       'awaiting_service_provider_type',
       'awaiting_first_service_name',
       'awaiting_first_service_duration',

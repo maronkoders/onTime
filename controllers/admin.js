@@ -327,6 +327,8 @@ async function handleRegistrationState(phone, body, session, media = null) {
       return handleGpsLocation(phone, body, session, media);
     case 'awaiting_working_hours':
       return handleWorkingHours(phone, body, session);
+    case 'awaiting_custom_working_hours':
+      return handleCustomWorkingHours(phone, body, session);
     case 'awaiting_service_provider_type':
       return handleServiceProviderType(phone, body, session);
     case 'awaiting_first_service_name':
@@ -390,10 +392,25 @@ function parseCoordinatesFromInput(body, media) {
 function buildWorkingHoursPrompt(locationSummary = '📍 Location saved!') {
   return (
     `${locationSummary}\n\n` +
-    `Now set your *working hours*. You can:\n\n` +
-    `1️⃣ Type *DEFAULT* to use:\nMon-Sat: 09:00-17:00,\n Sun: closed\n\n` +
-    `2️⃣ Or type custom hours like:\nmon-fri 08:00-18:00,\nsat 09:00-14:00,\nsun closed\n` +
-    `_Type *BACK* to change your location_`
+    `⏰ *Set Your Working Hours*\n\n` +
+    `Choose an option by replying with the *number*:\n\n` +
+    `1️⃣ *Standard Hours*\n` +
+    `Mon–Sat: 09:00 – 17:00\n` +
+    `Sun: Closed\n\n` +
+    `2️⃣ *Custom Hours*\n` +
+    `Set your own opening & closing times\n\n` +
+    `_Reply *1* or *2* (or type *BACK* to change your location)_`
+  );
+}
+
+function buildCustomWorkingHoursPrompt() {
+  return (
+    `⏰ *Enter Your Custom Working Hours*\n\n` +
+    `Send your open days and times in one message.\n\n` +
+    `*Simple example:*\n` +
+    `mon-fri 8am-6pm, sat 9am-2pm, sun closed\n\n` +
+    `_(Supports *8am-6pm* or *08:00-18:00*, commas or new lines, and *closed* / *off*.)_\n\n` +
+    `_Type *BACK* to choose Standard Hours instead_`
   );
 }
 
@@ -512,28 +529,62 @@ async function handleGpsLocation(phone, body, session, media = null) {
 }
 
 async function handleWorkingHours(phone, body, session) {
-  const input = body.trim().toLowerCase().replace(/[.!?,]+$/g, '').trim();
-  let workingHours;
+  const input = (body || '').trim().toLowerCase().replace(/[.!?,]+$/g, '').trim();
 
-  if (input === 'default') {
-    workingHours = { ...DEFAULT_WORKING_HOURS };
-  } else {
-    workingHours = parseWorkingHoursInput(input);
-    if (!workingHours) {
-      return sendMessage(
-        phone,
-        'Invalid format. Try:\n*DEFAULT* - for standard hours\nOr: *mon-fri 08:00-18:00, sat 09:00-14:00, sun closed*\n_Type *BACK* to change your location_'
-      );
-    }
+  if (input === '1') {
+    const workingHours = { ...DEFAULT_WORKING_HOURS };
+    await sessionService.updateSession(phone, {
+      state: 'awaiting_first_service_name',
+      context: { ...session.context, working_hours: workingHours, prev_state: 'awaiting_working_hours' },
+    });
+    return sendMessage(
+      phone,
+      `⏰ *Standard working hours saved!*\nMon–Sat: 09:00 – 17:00 | Sun: Closed\n\n` +
+      `Now let's add your first *service* to finish registration (you'll get a simple web form link right after to add all your other services fast!).\n\n` +
+      `What is your first service name? (e.g., "Haircut")\n\n` +
+      `_Type *BACK* to change your working hours_`
+    );
   }
 
+  if (input === '2') {
+    await sessionService.updateSession(phone, {
+      state: 'awaiting_custom_working_hours',
+      context: { ...session.context, prev_state: 'awaiting_working_hours' },
+    });
+    return sendMessage(phone, buildCustomWorkingHoursPrompt());
+  }
+
+  return sendMessage(
+    phone,
+    `❌ Please reply with *1* (Standard Hours) or *2* (Custom Hours).\n\n` +
+    `_Type *BACK* to change your location_`
+  );
+}
+
+async function handleCustomWorkingHours(phone, body, session) {
+  const parsed = parseWorkingHoursInput(body);
+  if (!parsed || !parsed.valid) {
+    const reason = parsed && parsed.error ? parsed.error : 'Could not understand those working hours.';
+    return sendMessage(
+      phone,
+      `❌ ${reason}\n\n` +
+      `*Simple example:*\n` +
+      `mon-fri 8am-6pm, sat 9am-2pm, sun closed\n\n` +
+      `_(Or type *BACK* to choose Standard Hours instead)_`
+    );
+  }
+
+  const workingHours = parsed.workingHours;
   await sessionService.updateSession(phone, {
     state: 'awaiting_first_service_name',
-    context: { ...session.context, working_hours: workingHours, prev_state: 'awaiting_working_hours' },
+    context: { ...session.context, working_hours: workingHours, prev_state: 'awaiting_custom_working_hours' },
   });
   return sendMessage(
     phone,
-    `⏰ Working hours set!\n\nNow let's add your first *service* to finish registration (you'll get a simple web form link right after to add all your other services fast!).\n\nWhat is your first service name? (e.g., "Haircut")\n_Type *BACK* to change your working hours_`
+    `⏰ *Custom working hours saved!*\n\n` +
+    `Now let's add your first *service* to finish registration (you'll get a simple web form link right after to add all your other services fast!).\n\n` +
+    `What is your first service name? (e.g., "Haircut")\n\n` +
+    `_Type *BACK* to change your working hours_`
   );
 }
 
@@ -880,6 +931,16 @@ async function handleRegistrationGoBack(phone, session) {
       return sendMessage(
         phone,
         `Going back...\n\n${buildWorkingHoursPrompt('📍 Location set!')}`
+      );
+    }
+    case 'awaiting_custom_working_hours': {
+      await sessionService.updateSession(phone, {
+        state: 'awaiting_custom_working_hours',
+        context: { ...session.context, prev_state: 'awaiting_working_hours' },
+      });
+      return sendMessage(
+        phone,
+        `Going back...\n\n${buildCustomWorkingHoursPrompt()}`
       );
     }
     case 'awaiting_service_provider_type': {
@@ -1264,48 +1325,153 @@ async function showHelp(phone, tenant) {
 
 // --- Helper ---
 
-function parseWorkingHoursInput(input) {
-  const result = { ...DEFAULT_WORKING_HOURS };
-  const dayAbbrevMap = {
-    mon: 'monday', tue: 'tuesday', wed: 'wednesday', thu: 'thursday',
-    fri: 'friday', sat: 'saturday', sun: 'sunday',
-    monday: 'monday', tuesday: 'tuesday', wednesday: 'wednesday',
-    thursday: 'thursday', friday: 'friday', saturday: 'saturday', sunday: 'sunday',
-  };
+function parseSingleClockTime(raw) {
+  const cleaned = String(raw || '').trim().toLowerCase().replace(/\s+/g, '');
+  const match = cleaned.match(/^(\d{1,2})(?:[:h.](\d{2}))?(am|pm)?$/);
+  if (!match) return null;
 
-  const segments = input.split(',').map((s) => s.trim());
+  let hours = parseInt(match[1], 10);
+  const minutes = match[2] ? parseInt(match[2], 10) : 0;
+  const meridiem = match[3] || null;
 
-  for (const segment of segments) {
-    const parts = segment.split(/\s+/);
-    if (parts.length < 2) continue;
+  if (minutes < 0 || minutes > 59) return null;
 
-    const dayPart = parts[0];
-    const timePart = parts.slice(1).join(' ').trim();
-
-    // Handle range like "mon-fri"
-    if (dayPart.includes('-')) {
-      const [startDay, endDay] = dayPart.split('-');
-      const allDays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-      const startFull = dayAbbrevMap[startDay];
-      const endFull = dayAbbrevMap[endDay];
-      if (!startFull || !endFull) continue;
-
-      const startIdx = allDays.indexOf(startFull);
-      const endIdx = allDays.indexOf(endFull);
-      if (startIdx === -1 || endIdx === -1) continue;
-
-      for (let i = startIdx; i <= endIdx; i++) {
-        result[allDays[i]] = timePart;
-      }
-    } else {
-      const fullDay = dayAbbrevMap[dayPart];
-      if (fullDay) {
-        result[fullDay] = timePart;
-      }
-    }
+  if (meridiem) {
+    if (hours < 1 || hours > 12) return null;
+    if (meridiem === 'pm' && hours !== 12) hours += 12;
+    if (meridiem === 'am' && hours === 12) hours = 0;
+  } else {
+    if (hours < 0 || hours > 23) return null;
   }
 
-  return result;
+  return {
+    totalMinutes: hours * 60 + minutes,
+    formatted: `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`,
+  };
+}
+
+function parseTimeRangeValue(rawTime) {
+  const cleaned = String(rawTime || '').trim().toLowerCase().replace(/[.]+$/g, '').trim();
+  if (!cleaned) return null;
+
+  if (cleaned === 'closed' || cleaned === 'off' || cleaned === 'close' || cleaned === 'none') {
+    return 'closed';
+  }
+
+  // Split on "-", "–", "—", or "to"
+  const parts = cleaned.split(/\s*(?:[-–—]|\bto\b)\s*/).filter(Boolean);
+  if (parts.length !== 2) return null;
+
+  const open = parseSingleClockTime(parts[0]);
+  const close = parseSingleClockTime(parts[1]);
+  if (!open || !close) return null;
+  if (open.totalMinutes >= close.totalMinutes) return null;
+
+  return `${open.formatted}-${close.formatted}`;
+}
+
+function parseWorkingHoursInput(input) {
+  const raw = String(input || '').trim();
+  if (!raw) {
+    return { valid: false, error: 'Please enter your working hours.' };
+  }
+
+  const allDays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+  const dayAbbrevMap = {
+    mon: 'monday', monday: 'monday',
+    tue: 'tuesday', tues: 'tuesday', tuesday: 'tuesday',
+    wed: 'wednesday', weds: 'wednesday', wednesday: 'wednesday',
+    thu: 'thursday', thur: 'thursday', thurs: 'thursday', thursday: 'thursday',
+    fri: 'friday', friday: 'friday',
+    sat: 'saturday', saturday: 'saturday',
+    sun: 'sunday', sunday: 'sunday',
+  };
+
+  const result = { ...DEFAULT_WORKING_HOURS };
+  const segments = raw
+    .split(/[,;\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (segments.length === 0) {
+    return { valid: false, error: 'Please enter at least one day and opening time.' };
+  }
+
+  let matchedSegments = 0;
+
+  for (const segment of segments) {
+    // Normalize spaces around day range dashes like "mon - fri 8am-6pm" -> "mon-fri 8am-6pm"
+    const normalized = segment
+      .replace(/:/g, (m, offset, str) => {
+        // Keep colons inside clock times (digit:digit), replace label colons like "Mon-Fri:" with space
+        const prev = str[offset - 1];
+        const next = str[offset + 1];
+        return /\d/.test(prev || '') && /\d/.test(next || '') ? ':' : ' ';
+      })
+      .replace(/\b(mon(?:day)?|tue(?:s|sday)?|wed(?:s|nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\s*(?:[-–—]|\bto\b)\s*(mon(?:day)?|tue(?:s|sday)?|wed(?:s|nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/gi, '$1-$2')
+      .trim();
+
+    const parts = normalized.split(/\s+/);
+    if (parts.length < 2) {
+      return { valid: false, error: `Could not read "${segment}". Include both day(s) and time (e.g. mon-fri 8am-6pm).` };
+    }
+
+    const dayToken = parts[0].toLowerCase();
+    const timeRaw = parts.slice(1).join(' ').trim();
+    const parsedTime = parseTimeRangeValue(timeRaw);
+
+    if (!parsedTime) {
+      return {
+        valid: false,
+        error: `Invalid time "${timeRaw}" in "${segment}". Use a valid range like 8am-6pm, 08:00-18:00, or closed (opening time must be before closing time).`,
+      };
+    }
+
+    let targetDays = [];
+    if (dayToken === 'weekdays') {
+      targetDays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'];
+    } else if (dayToken === 'weekend' || dayToken === 'weekends') {
+      targetDays = ['saturday', 'sunday'];
+    } else if (dayToken === 'daily' || dayToken === 'everyday' || dayToken === 'all') {
+      targetDays = [...allDays];
+    } else if (dayToken.includes('-')) {
+      const [startDay, endDay] = dayToken.split('-');
+      const startFull = dayAbbrevMap[startDay];
+      const endFull = dayAbbrevMap[endDay];
+      if (!startFull || !endFull) {
+        return { valid: false, error: `Unrecognized day range "${dayToken}".` };
+      }
+      const startIdx = allDays.indexOf(startFull);
+      const endIdx = allDays.indexOf(endFull);
+      if (startIdx <= endIdx) {
+        targetDays = allDays.slice(startIdx, endIdx + 1);
+      } else {
+        targetDays = [...allDays.slice(startIdx), ...allDays.slice(0, endIdx + 1)];
+      }
+    } else {
+      const fullDay = dayAbbrevMap[dayToken];
+      if (!fullDay) {
+        return { valid: false, error: `Unrecognized day "${parts[0]}". Use days like mon, tue, mon-fri, sat, sun.` };
+      }
+      targetDays = [fullDay];
+    }
+
+    for (const day of targetDays) {
+      result[day] = parsedTime;
+    }
+    matchedSegments++;
+  }
+
+  if (matchedSegments === 0) {
+    return { valid: false, error: 'Please specify valid working hours.' };
+  }
+
+  const hasOpenDay = allDays.some((d) => result[d] !== 'closed');
+  if (!hasOpenDay) {
+    return { valid: false, error: 'Your salon must be open at least one day of the week.' };
+  }
+
+  return { valid: true, workingHours: result };
 }
 
 async function handlePaymentConfirmation(phone, tenant, body) {
