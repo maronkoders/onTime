@@ -117,6 +117,7 @@ registerMock('models/appointment.js', {
   findActiveBookingByClientPhone: async () => null,
   findAllByClientPhone: async () => [],
   findByClientPhone: async () => [],
+  getConfirmedForTenantOnDate: async () => [],
 });
 
 const { routeMessage } = require('../controllers/webhook');
@@ -209,13 +210,22 @@ describe('OnTime WhatsApp Message Handler — Pass/Fail Acceptance Tests', () =>
     assert.equal(sessions.get(clientPhone)?.state, 'awaiting_service');
   });
 
-  // Card: https://trello.com/c/LbnxGume
-  it('AC5 (Uniform Emoji Numbering): formatEmojiNumber formats single and multi-digit options uniformly', () => {
+  // Card: https://trello.com/c/LbnxGume & https://trello.com/c/Jox2rgs9
+  it('AC5 (Uniform Emoji Numbering): formatEmojiNumber and date picker use keycap emoji numbers uniformly', async () => {
     const { formatEmojiNumber } = require('../utils/helpers');
     assert.equal(formatEmojiNumber(1), '1️⃣');
     assert.equal(formatEmojiNumber(5), '5️⃣');
     assert.equal(formatEmojiNumber(10), '1️⃣0️⃣');
     assert.equal(formatEmojiNumber(13), '1️⃣3️⃣');
+
+    // Verify client date picker uses keycap emoji numbers (1️⃣, 2️⃣, ...) instead of plain "1."
+    const clientPhone = '+263779000445';
+    await routeMessage(clientPhone, 'book 7K9P');
+    await routeMessage(clientPhone, 'Rudo');
+    await routeMessage(clientPhone, '1');
+    const datePrompt = sentMessages.at(-1).text;
+    assert.match(datePrompt, /1️⃣ /);
+    assert.doesNotMatch(datePrompt, /^1\. /m);
   });
 
   // Card: https://trello.com/c/ECwz73zo

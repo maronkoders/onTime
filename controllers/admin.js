@@ -110,8 +110,8 @@ async function handleAdminMessage(phone, body, session, tenant) {
         `• Innbucks / Ecocash: *0775635191*\n` +
         `  (Brian H Thomas)\n\n` +
         `✅ *To reactivate:*\n` +
-        `1. Make payment using above details\n` +
-        `2. Send Proof of Payment to: *https://wa.me/+263775635191*\n` +
+        `1️⃣ Make payment using above details\n` +
+        `2️⃣ Send Proof of Payment to: *https://wa.me/+263775635191*\n` +
         `   Example: *ABC salon PAID 10 innbucks*\n\n` +
         `Your account will be activated within 30 minutes! 🚀`;
     } else if (subscriptionStatus.subscriptionEnded) {
@@ -125,8 +125,8 @@ async function handleAdminMessage(phone, body, session, tenant) {
         `• Innbucks / Ecocash: *0775635191*\n` +
         `  (Brian H Thomas)\n\n` +
         `✅ *To renew:*\n` +
-        `1. Make payment using above details\n` +
-        `2. Send Proof of Payment to: *https://wa.me/+263775635191*\n` +
+        `1️⃣ Make payment using above details\n` +
+        `2️⃣ Send Proof of Payment to: *https://wa.me/+263775635191*\n` +
         `   Example: *ABC salon PAID 10 innbucks*\n\n` +
         `Your subscription will be renewed within 30 minutes! 🚀`;
     } else {
@@ -1097,7 +1097,7 @@ async function listAppointments(phone, tenant) {
     const hTime = toHarareTime(a.start_time);
     const dateStr = hTime.toISOString().split('T')[0];
     const timeStr = formatTime(hTime);
-    return `${i + 1}. ${formatDateLong(dateStr)} at ${timeStr} - *${a.service_name || 'Service'}* (${a.client_name}) [ID: ${a.id}]`;
+    return `${formatEmojiNumber(i + 1)} ${formatDateLong(dateStr)} at ${timeStr} - *${a.service_name || 'Service'}* (${a.client_name}) [ID: ${a.id}]`;
   });
 
   return sendMessage(
@@ -1147,7 +1147,7 @@ async function listToday(phone, tenant) {
   const lines = appointments.map((a, i) => {
     const hTime = toHarareTime(a.start_time);
     const time = formatTime(hTime);
-    return `${i + 1}. ${time} - *${a.service_name || 'Service'}* (${a.client_name}) [ID: ${a.id}]`;
+    return `${formatEmojiNumber(i + 1)} ${time} - *${a.service_name || 'Service'}* (${a.client_name}) [ID: ${a.id}]`;
   });
 
   return sendMessage(
@@ -1791,7 +1791,7 @@ async function listPendingApprovals(phone, tenant) {
     const statusLabel = a.status === 'pending_approval' ? '🔍 POP Received (Needs Review)' : '⏳ Awaiting Client POP';
     const refLine = a.pop_reference ? `\n   📝 POP: ${a.pop_reference.substring(0, 100)}` : '';
     return (
-      `${i + 1}. *#${a.id}* — ${a.client_name} (${a.service_name || 'Service'})\n` +
+      `${formatEmojiNumber(i + 1)} *#${a.id}* — ${a.client_name} (${a.service_name || 'Service'})\n` +
       `   📅 ${formatDateLong(dateStr)} at ${timeStr} | 💰 ${formatCurrency(a.deposit_amount || 0)}\n` +
       `   ${statusLabel}${refLine}`
     );
