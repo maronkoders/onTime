@@ -276,4 +276,62 @@ describe('OnTime WhatsApp Message Handler — Pass/Fail Acceptance Tests', () =>
     assert.equal(sessions.get(earlyPinPhone)?.context?.latitude, -17.8011);
     assert.equal(sessions.get(earlyPinPhone)?.context?.longitude, 31.0456);
   });
+
+  // Card: https://trello.com/c/1Z9kTVQ5
+  // Acceptance Criteria:
+  //   1. Working hours menu ONLY accepts 1 (Standard Hours) or 2 (Custom Hours) — rejects other inputs cleanly.
+  //   2. Choosing 1 saves Standard Hours and advances to awaiting_first_service_name.
+  //   3. Choosing 2 enters awaiting_custom_working_hours and accepts accommodating formats (8am-6pm, 08:00-18:00, newlines, off/closed).
+  //   4. Invalid custom working hours (e.g. "Mon 18:00 - tues 787" or reversed 18:00-09:00) are strictly rejected.
+  it('AC6a (Working Hours Card): working hours step only accepts 1 or 2, and option 1 saves Standard Hours', async () => {
+    const phone = '+263779000801';
+    await routeMessage(phone, 'register');
+    await routeMessage(phone, 'Hours Salon 1');
+    await routeMessage(phone, '10 Samora Machel Ave, Harare');
+    await routeMessage(phone, 'SKIP');
+    assert.equal(sessions.get(phone)?.state, 'awaiting_working_hours');
+    assert.match(sentMessages.at(-1).text, /1️⃣ \*Standard Hours\*/);
+    assert.match(sentMessages.at(-1).text, /2️⃣ \*Custom Hours\*/);
+
+    // Reject non-1/2 input
+    await routeMessage(phone, 'default');
+    assert.equal(sessions.get(phone)?.state, 'awaiting_working_hours');
+    assert.match(sentMessages.at(-1).text, /Please reply with \*1\* \(Standard Hours\) or \*2\* \(Custom Hours\)/);
+
+    // Accept option 1
+    await routeMessage(phone, '1');
+    assert.equal(sessions.get(phone)?.state, 'awaiting_first_service_name');
+    assert.equal(sessions.get(phone)?.context?.working_hours?.monday, '09:00-17:00');
+    assert.equal(sessions.get(phone)?.context?.working_hours?.sunday, 'closed');
+  });
+
+  it('AC6b (Working Hours Card): option 2 accommodates flexible custom formats and strictly rejects invalid input', async () => {
+    const phone = '+263779000802';
+    await routeMessage(phone, 'register');
+    await routeMessage(phone, 'Hours Salon 2');
+    await routeMessage(phone, '15 Borrowdale Rd, Harare');
+    await routeMessage(phone, 'SKIP');
+
+    await routeMessage(phone, '2');
+    assert.equal(sessions.get(phone)?.state, 'awaiting_custom_working_hours');
+    assert.match(sentMessages.at(-1).text, /mon-fri 8am-6pm/i);
+
+    // Reject broken input from real logs
+    await routeMessage(phone, 'Mon 18:00 - tues 787');
+    assert.equal(sessions.get(phone)?.state, 'awaiting_custom_working_hours');
+    assert.match(sentMessages.at(-1).text, /❌/);
+
+    // Reject reversed time range (close before open)
+    await routeMessage(phone, 'mon-fri 18:00-09:00');
+    assert.equal(sessions.get(phone)?.state, 'awaiting_custom_working_hours');
+    assert.match(sentMessages.at(-1).text, /Invalid time/i);
+
+    // Accept flexible multi-line 12h + "to" + "off" format
+    await routeMessage(phone, 'Mon-Fri: 8am-6pm\nSat 9:30am to 2pm\nSun off');
+    assert.equal(sessions.get(phone)?.state, 'awaiting_first_service_name');
+    assert.equal(sessions.get(phone)?.context?.working_hours?.monday, '08:00-18:00');
+    assert.equal(sessions.get(phone)?.context?.working_hours?.friday, '08:00-18:00');
+    assert.equal(sessions.get(phone)?.context?.working_hours?.saturday, '09:30-14:00');
+    assert.equal(sessions.get(phone)?.context?.working_hours?.sunday, 'closed');
+  });
 });
