@@ -14,10 +14,12 @@ const logger = require('../utils/logger');
 async function loadSettingsData() {
   let subscriptionFees = [];
   let trialPeriodDays = systemSettingsModel.DEFAULT_TRIAL_PERIOD_DAYS;
+  let maxReschedules = systemSettingsModel.DEFAULT_MAX_RESCHEDULES;
   let serviceProviderTypes = [];
-  const [feesResult, trialResult, typesResult] = await Promise.allSettled([
+  const [feesResult, trialResult, rescheduleResult, typesResult] = await Promise.allSettled([
     subscriptionFeeModel.getAll(),
     systemSettingsModel.getTrialPeriodDays(),
+    systemSettingsModel.getMaxReschedules(),
     serviceProviderTypeModel.getAll(),
   ]);
   if (feesResult.status === 'fulfilled') {
@@ -30,12 +32,17 @@ async function loadSettingsData() {
   } else {
     logger.warn(`Could not load trial period: ${trialResult.reason?.message}`);
   }
+  if (rescheduleResult.status === 'fulfilled') {
+    maxReschedules = rescheduleResult.value;
+  } else {
+    logger.warn(`Could not load max reschedules: ${rescheduleResult.reason?.message}`);
+  }
   if (typesResult.status === 'fulfilled') {
     serviceProviderTypes = typesResult.value;
   } else {
     logger.warn(`Could not load service provider types: ${typesResult.reason?.message}`);
   }
-  return { subscriptionFees, trialPeriodDays, serviceProviderTypes };
+  return { subscriptionFees, trialPeriodDays, maxReschedules, serviceProviderTypes };
 }
 
 async function renderSettingsPage(req, res, { error = null, success = null } = {}) {
@@ -220,6 +227,24 @@ router.post('/settings/trial-period', requireSuperAdmin, async (req, res) => {
   } catch (err) {
     logger.error(`Update trial period error: ${err.message}`);
     res.status(500).send('Error updating trial period');
+  }
+});
+
+// Update rescheduling limit
+router.post('/settings/reschedule-limit', requireSuperAdmin, async (req, res) => {
+  try {
+    const { maxReschedules } = req.body;
+    const limitNum = parseInt(maxReschedules, 10);
+
+    if (isNaN(limitNum) || limitNum < 0 || limitNum > 50) {
+      return renderSettingsPage(req, res, { error: 'Reschedule limit must be a number between 0 and 50' });
+    }
+
+    await systemSettingsModel.setMaxReschedules(limitNum);
+    res.redirect('/admin/settings');
+  } catch (err) {
+    logger.error(`Update reschedule limit error: ${err.message}`);
+    res.status(500).send('Error updating reschedule limit');
   }
 });
 
@@ -2747,6 +2772,7 @@ function getSubscriptionsPage(salons, activeTab, username) {
 function getSettingsPage({
   subscriptionFees = [],
   trialPeriodDays = systemSettingsModel.DEFAULT_TRIAL_PERIOD_DAYS,
+  maxReschedules = systemSettingsModel.DEFAULT_MAX_RESCHEDULES,
   serviceProviderTypes = [],
   username = '',
   error = null,
@@ -3170,6 +3196,25 @@ function getSettingsPage({
           </form>
         </div>
       </div>
+
+      <div class="settings-card">
+        <div class="card-header">
+          <h3>🔄 Rescheduling Limit</h3>
+        </div>
+        <div class="card-body">
+          <form method="POST" action="/admin/settings/reschedule-limit" id="rescheduleLimitForm">
+            <div class="form-group">
+              <label for="maxReschedules">Max Reschedules per Appointment</label>
+              <input type="number" id="maxReschedules" name="maxReschedules" value="${maxReschedules}" required min="0" max="50">
+              <div id="maxReschedules-msg" class="validation-msg">Please enter a value between 0 and 50</div>
+              <p style="color: #64748b; font-size: 13px; margin-top: 6px;">
+                Maximum number of times a client can reschedule an appointment. Set to 0 to disable rescheduling. Default: 3.
+              </p>
+            </div>
+            <button type="submit" id="rescheduleLimitBtn" class="btn btn-primary">Update Reschedule Limit</button>
+          </form>
+        </div>
+      </div>
       
       <div class="settings-card full-width">
         <div class="card-header">
@@ -3444,6 +3489,19 @@ function getSettingsPage({
     }
 
     trialDays.addEventListener('input', validateTrialForm);
+
+    // Reschedule Limit Form Validation
+    const maxReschedulesInput = document.getElementById('maxReschedules');
+    const rescheduleLimitBtn = document.getElementById('rescheduleLimitBtn');
+
+    function validateRescheduleLimitForm() {
+      const val = parseInt(maxReschedulesInput.value, 10);
+      const isValid = !isNaN(val) && val >= 0 && val <= 50;
+      validate(maxReschedulesInput, 'maxReschedules-msg', isValid);
+      rescheduleLimitBtn.disabled = !isValid;
+    }
+
+    maxReschedulesInput.addEventListener('input', validateRescheduleLimitForm);
 
     // Plan Form Validation
     const planForm = document.getElementById('planForm');

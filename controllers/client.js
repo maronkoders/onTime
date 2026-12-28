@@ -3,6 +3,7 @@ const serviceModel = require('../models/service');
 const subscriptionFeeModel = require('../models/subscriptionFee');
 const appointmentModel = require('../models/appointment');
 const clientModel = require('../models/client');
+const systemSettingsModel = require('../models/systemSettings');
 const sessionService = require('../services/session');
 const scheduler = require('../services/scheduler');
 const { sendMessage, sendImage, sendDocument } = require('../services/whatsapp');
@@ -1078,15 +1079,19 @@ async function startReschedule(phone) {
     return sendMessage(phone, '❌ You have no upcoming appointments to reschedule.');
   }
 
-  // Check reschedule limit (max 3 times)
+  // Check configurable reschedule limit
+  const maxReschedules = await systemSettingsModel.getMaxReschedules();
   const rescheduleCount = upcoming.reschedule_count || 0;
-  const remainingReschedules = 3 - rescheduleCount;
+  const remainingReschedules = maxReschedules - rescheduleCount;
 
   if (remainingReschedules <= 0) {
+    const limitReason = maxReschedules === 0
+      ? 'Rescheduling is currently disabled.'
+      : `This appointment has already been rescheduled ${rescheduleCount} ${rescheduleCount === 1 ? 'time' : 'times'} (limit: ${maxReschedules}).`;
     return sendMessage(
       phone,
       `❌ *Reschedule Limit Reached*\n\n` +
-      `This appointment has already been rescheduled 3 times.\n` +
+      `${limitReason}\n` +
       `You cannot reschedule anymore.\n\n` +
       `*Options:*\n` +
       `1️⃣ *Keep your current appointment*\n` +
@@ -1137,7 +1142,7 @@ async function startReschedule(phone) {
     phone,
     `📅 *Reschedule Appointment*\n\n` +
     `Current: ${upcoming.service_name} on ${formatDateLong(dateStr)} at ${timeStr}\n` +
-    `Reschedules used: ${rescheduleCount}/3\n\n` +
+    `Reschedules used: ${rescheduleCount}/${maxReschedules}\n\n` +
     `Select a new date:\n${calendar}\n\n` +
     `Type the *NUMBER* to select.`
   );
@@ -1303,11 +1308,13 @@ async function handleRescheduleConfirm(phone, body, session) {
 
     logger.info(`[RESCHEDULE DEBUG] newEndTimeUTC: ${newEndTimeUTC.toISOString()}`);
 
-    // Update the appointment
+    // Update the appointment using configurable limit
+    const maxReschedules = await systemSettingsModel.getMaxReschedules();
     const updated = await appointmentModel.reschedule(ctx.reschedule_appointment_id, {
       newDate: ctx.selected_date,
       newStartTime: newStartTimeUTC.toISOString(),
       newEndTime: newEndTimeUTC.toISOString(),
+      maxReschedules,
     });
 
     if (!updated) {

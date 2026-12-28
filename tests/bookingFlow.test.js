@@ -113,9 +113,26 @@ registerMock('models/service.js', {
   findByTenant: async (tenantId) => (tenantId === MOCK_TENANT.id ? MOCK_SERVICES : []),
 });
 
+let mockMaxReschedules = 3;
+let mockUpcomingAppointment = null;
+
+registerMock('models/systemSettings.js', {
+  DEFAULT_TRIAL_PERIOD_DAYS: 14,
+  DEFAULT_MAX_RESCHEDULES: 3,
+  getTrialPeriodDays: async () => 14,
+  getMaxReschedules: async () => mockMaxReschedules,
+  setMaxReschedules: async (limit) => {
+    const n = parseInt(limit, 10);
+    if (isNaN(n) || n < 0 || n > 50) throw new Error('Reschedule limit must be a number between 0 and 50');
+    mockMaxReschedules = n;
+    return { key: 'max_reschedules', value: String(n) };
+  },
+});
+
 registerMock('models/appointment.js', {
   findPendingPaymentByClientPhone: async () => null,
   findActiveBookingByClientPhone: async () => null,
+  findUpcomingByClientPhone: async () => mockUpcomingAppointment,
   findAllByClientPhone: async () => [],
   findByClientPhone: async () => [],
   getConfirmedForTenantOnDate: async () => [],
@@ -127,6 +144,8 @@ describe('OnTime WhatsApp Message Handler — Pass/Fail Acceptance Tests', () =>
   beforeEach(() => {
     sentMessages.length = 0;
     sessions.clear();
+    mockMaxReschedules = 3;
+    mockUpcomingAppointment = null;
   });
 
   // Card: https://trello.com/c/EnPIWwIm
@@ -449,5 +468,44 @@ describe('OnTime WhatsApp Message Handler — Pass/Fail Acceptance Tests', () =>
       sentMessages.at(-1).text,
       '❌ *_Invalid option._*\nPlease type a number (1-3) or *HELP* for options.'
     );
+  });
+
+  // Card: https://trello.com/c/XyeJdhLn
+  // Acceptance Criteria:
+  //   1. Rescheduling limit is read dynamically from system settings (no longer hardcoded to 3).
+  //   2. Custom limits (e.g. 5, 1, or 0 to disable) are enforced and reflected in user messages.
+  it('AC12 (Configurable Rescheduling Limit Card): enforces admin-configured max_reschedules limit', async () => {
+    const clientPhone = '+263779000904';
+    mockUpcomingAppointment = {
+      id: 42,
+      tenant_id: MOCK_TENANT.id,
+      service_id: 10,
+      service_name: 'Knotless Braids',
+      duration_minutes: 120,
+      price: '25.00',
+      client_name: 'Rudo',
+      start_time: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
+      reschedule_count: 1,
+    };
+
+    // Limit = 5 -> allowed, shows 1/5
+    mockMaxReschedules = 5;
+    await routeMessage(clientPhone, 'reschedule');
+    assert.match(sentMessages.at(-1).text, /Reschedules used: 1\/5/);
+
+    // Limit = 1 -> blocked since reschedule_count is already 1
+    sessions.clear();
+    mockMaxReschedules = 1;
+    await routeMessage(clientPhone, 'reschedule');
+    assert.match(sentMessages.at(-1).text, /Reschedule Limit Reached/);
+    assert.match(sentMessages.at(-1).text, /1 time \(limit: 1\)/);
+
+    // Limit = 0 -> rescheduling disabled
+    sessions.clear();
+    mockMaxReschedules = 0;
+    mockUpcomingAppointment.reschedule_count = 0;
+    await routeMessage(clientPhone, 'reschedule');
+    assert.match(sentMessages.at(-1).text, /Reschedule Limit Reached/);
+    assert.match(sentMessages.at(-1).text, /Rescheduling is currently disabled/i);
   });
 });
