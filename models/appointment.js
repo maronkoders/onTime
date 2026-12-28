@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const systemSettingsModel = require('./systemSettings');
 
 async function create({
   tenantId,
@@ -227,13 +228,17 @@ async function findUpcomingByClientPhone(clientPhone) {
   return result.rows[0] || null;
 }
 
-async function reschedule(appointmentId, { newDate, newStartTime, newEndTime }) {
+async function reschedule(appointmentId, { newDate, newStartTime, newEndTime, maxReschedules }) {
+  const limit = Number.isInteger(maxReschedules) && maxReschedules >= 0
+    ? maxReschedules
+    : await systemSettingsModel.getMaxReschedules();
+
   const result = await db.query(
     `UPDATE appointments 
      SET start_time = $1, end_time = $2, updated_at = NOW(), reschedule_count = COALESCE(reschedule_count, 0) + 1
-     WHERE id = $3 AND status = 'confirmed' AND COALESCE(reschedule_count, 0) < 3
+     WHERE id = $3 AND status = 'confirmed' AND COALESCE(reschedule_count, 0) < $4
      RETURNING *`,
-    [newStartTime, newEndTime, appointmentId]
+    [newStartTime, newEndTime, appointmentId, limit]
   );
   return result.rows[0] || null;
 }
