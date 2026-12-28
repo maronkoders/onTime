@@ -334,4 +334,19 @@ describe('OnTime WhatsApp Message Handler — Pass/Fail Acceptance Tests', () =>
     assert.equal(sessions.get(phone)?.context?.working_hours?.saturday, '09:30-14:00');
     assert.equal(sessions.get(phone)?.context?.working_hours?.sunday, 'closed');
   });
+
+  // Card: https://trello.com/c/5g5utPX5
+  // Acceptance Criteria:
+  //   1. Admin HELP menu omits the confusing "*Examples:*" section.
+  //   2. Admin HELP menu includes a clean, shareable https://wa.me/<bot>?text=book%20<CODE> link.
+  it('AC7 (Clean Help Menu Card): admin HELP menu removes examples and includes shareable wa.me booking link', async () => {
+    await routeMessage(MOCK_TENANT.owner_phone, 'help');
+
+    assert.equal(sentMessages.length, 1);
+    const reply = sentMessages[0].text;
+    assert.doesNotMatch(reply, /\*Examples:\*/);
+    assert.doesNotMatch(reply, /APPROVE 42/);
+    assert.match(reply, /Shareable Booking Link/i);
+    assert.match(reply, /https:\/\/wa\.me\/\d+\?text=book%207K9P/);
+  });
 });

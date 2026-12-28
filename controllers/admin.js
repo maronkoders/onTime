@@ -1292,34 +1292,14 @@ async function showHelp(phone, tenant) {
 ` +
     `8️⃣ *CANCEL <id>* - Cancel an appointment
 ` +
-    `9️⃣ *HELP* - Show this menu
-` +
-    `🔟 *PDF* - Export appointments to PDF
-` +
-    `1️⃣1️⃣ *EDIT SERVICE* - Edit a service
-` +
-    `1️⃣2️⃣ *IMPORT* / *EDIT_SERVICES* - Services & booking deposit settings (web form)
-` +
-    `1️⃣3️⃣ *PENDING* - Review pending deposit payments
-
-` +
-    `*Examples:*
-` +
-    `Type *6 monday 08:00-18:00* to set hours
-` +
-    `Type *APPROVE 42* or *REJECT 42* to verify deposit POP
-` +
-    `Type *DONE 42* to mark an appointment attended
-` +
-    `Type *CANCEL 42 <reason>* to cancel with reason
-
-` +
-    `_Type *BACK* at any time to return to this menu_
-` +
-    `_Type *CANCEL* to exit current operation_
-
-` +
-    `📎 Your booking link:\n${link}`
+    `9️⃣ *HELP* - Show this menu\n` +
+    `1️⃣0️⃣ *PDF* - Export appointments to PDF\n` +
+    `1️⃣1️⃣ *EDIT SERVICE* - Edit a service\n` +
+    `1️⃣2️⃣ *IMPORT* / *EDIT_SERVICES* - Services & booking deposit settings (web form)\n` +
+    `1️⃣3️⃣ *PENDING* - Review pending deposit payments\n\n` +
+    `_Type *BACK* at any time to return to this menu_\n` +
+    `_Type *CANCEL* to exit current operation_\n\n` +
+    `📲 *Your Shareable Booking Link* _(copy or forward to clients, WhatsApp Status, IG & TikTok bio)_:\n${link}`
   );
 }
 
