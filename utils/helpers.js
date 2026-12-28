@@ -68,6 +68,17 @@ function formatSalonName(name) {
     .replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
+function formatInvalidOptionMessage(maxOptions, extraHint = '') {
+  const max = Number(maxOptions);
+  const rangeText = Number.isInteger(max) && max > 1
+    ? `a number (1-${max})`
+    : Number.isInteger(max) && max === 1
+      ? '*1*'
+      : 'a valid number';
+  const suffix = extraHint ? `\n${extraHint}` : '';
+  return `❌ *_Invalid option._*\nPlease type ${rangeText} or *HELP* for options.${suffix}`;
+}
+
 function formatServiceTable(services) {
   const rows = services.map((s, i) => ({
     num: formatEmojiNumber(i + 1),
@@ -137,6 +148,7 @@ module.exports = {
   parseCommandArgs,
   formatCurrency,
   formatEmojiNumber,
+  formatInvalidOptionMessage,
   formatSalonName,
   formatServiceTable,
   generateBookingLink,

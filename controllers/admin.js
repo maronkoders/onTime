@@ -8,7 +8,7 @@ const appointmentModel = require('../models/appointment');
 const sessionService = require('../services/session');
 const { sendMessage } = require('../services/whatsapp');
 const { generateServiceSetupLink } = require('../services/serviceImporter');
-const { generateBookingCode, formatCurrency, formatEmojiNumber, formatSalonName, formatServiceTable, generateBookingLink } = require('../utils/helpers');
+const { generateBookingCode, formatCurrency, formatEmojiNumber, formatInvalidOptionMessage, formatSalonName, formatServiceTable, generateBookingLink } = require('../utils/helpers');
 const { formatDateTime, toHarareTime, formatTime, todayHarare, HARARE_OFFSET_HOURS, formatDateLong } = require('../utils/time');
 const logger = require('../utils/logger');
 const PDFDocument = require('pdfkit');
@@ -580,8 +580,7 @@ async function handleWorkingHours(phone, body, session) {
 
   return sendMessage(
     phone,
-    `❌ Please reply with *1* (Standard Hours) or *2* (Custom Hours).\n\n` +
-    `_Type *BACK* to change your location_`
+    formatInvalidOptionMessage(2, '_Type *BACK* to change your location_')
   );
 }
 
@@ -1788,7 +1787,10 @@ async function handleEditServiceSelectField(phone, body, session, tenant) {
     return sendMessage(phone, `✏️ Let's edit all fields.\n\nCurrent name: *${ctx.edit_service_name}*\nEnter the new service name (or type *SAME* to keep it):\n\n_Type *BACK* to return to menu_`);
   }
 
-  return sendMessage(phone, '❌ Invalid option. Type 1-4, *BACK* to return to menu, or *CANCEL* to abort.');
+  return sendMessage(
+    phone,
+    formatInvalidOptionMessage(4, '_Type *BACK* to return to menu, or *CANCEL* to abort._')
+  );
 }
 
 async function handleEditServiceName(phone, body, session, tenant) {

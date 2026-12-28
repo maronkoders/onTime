@@ -297,7 +297,7 @@ describe('OnTime WhatsApp Message Handler — Pass/Fail Acceptance Tests', () =>
     // Reject non-1/2 input
     await routeMessage(phone, 'default');
     assert.equal(sessions.get(phone)?.state, 'awaiting_working_hours');
-    assert.match(sentMessages.at(-1).text, /Please reply with \*1\* \(Standard Hours\) or \*2\* \(Custom Hours\)/);
+    assert.match(sentMessages.at(-1).text, /\*_Invalid option\._\*\nPlease type a number \(1-2\) or \*HELP\* for options\./);
 
     // Accept option 1
     await routeMessage(phone, '1');
@@ -420,5 +420,34 @@ describe('OnTime WhatsApp Message Handler — Pass/Fail Acceptance Tests', () =>
     // Must stay in awaiting_name (not advance to awaiting_service with name "HELP")
     assert.equal(sessions.get(clientPhone)?.state, 'awaiting_name');
     assert.match(sentMessages.at(-1).text, /OnTime Client Help/);
+  });
+
+  // Card: https://trello.com/c/Ie4aJ8T2
+  // Acceptance Criteria:
+  //   1. Invalid option messages dynamically match the actual max option count (e.g. 1-2, 1-3, 1-N).
+  //   2. Format is strictly bold+italic "*_Invalid option._*" followed by a newline with "Please type a number (1-N) or *HELP* for options."
+  it('AC11 (Dynamic Max Options Card): validates against actual max options with bold+italic Invalid option format', async () => {
+    const clientPhone = '+263779000903';
+    // 2 services exist in MOCK_SERVICES -> invalid option "3" must say (1-2)
+    await routeMessage(clientPhone, 'book 7K9P');
+    await routeMessage(clientPhone, 'Tariro');
+    await routeMessage(clientPhone, '3');
+    assert.equal(
+      sentMessages.at(-1).text,
+      '❌ *_Invalid option._*\nPlease type a number (1-2) or *HELP* for options.'
+    );
+
+    // 3-option menu state -> invalid option "4" must say (1-3)
+    sessions.set(clientPhone, {
+      role: 'client',
+      state: 'menu',
+      tenant_id: MOCK_TENANT.id,
+      context: { has_upcoming_appointment: true, menu_option_count: 3 },
+    });
+    await routeMessage(clientPhone, '4');
+    assert.equal(
+      sentMessages.at(-1).text,
+      '❌ *_Invalid option._*\nPlease type a number (1-3) or *HELP* for options.'
+    );
   });
 });
