@@ -8,7 +8,7 @@ const appointmentModel = require('../models/appointment');
 const sessionService = require('../services/session');
 const { sendMessage } = require('../services/whatsapp');
 const { generateServiceSetupLink } = require('../services/serviceImporter');
-const { generateBookingCode, formatCurrency, formatEmojiNumber, formatServiceTable, generateBookingLink } = require('../utils/helpers');
+const { generateBookingCode, formatCurrency, formatEmojiNumber, formatSalonName, formatServiceTable, generateBookingLink } = require('../utils/helpers');
 const { formatDateTime, toHarareTime, formatTime, todayHarare, HARARE_OFFSET_HOURS, formatDateLong } = require('../utils/time');
 const logger = require('../utils/logger');
 const PDFDocument = require('pdfkit');
@@ -1007,8 +1007,8 @@ async function listServices(phone, tenant) {
   if (services.length === 0) {
     return sendMessage(phone, 'No services found. Use *add service* to add one.');
   }
-  const table = formatServiceTable(services, { showId: true });
-  return sendMessage(phone, `💇 *Services for ${tenant.name}*\n\n${table}\n\n_Type *BACK* to return to main menu_`);
+  const table = formatServiceTable(services);
+  return sendMessage(phone, `💇 Services for *${formatSalonName(tenant.name)}*\n\n${table}\n\n_Type *BACK* to return to main menu_`);
 }
 
 async function startAddService(phone, tenant) {
