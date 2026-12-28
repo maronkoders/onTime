@@ -95,6 +95,8 @@ function formatServiceTable(services, { showId = false } = {}) {
   return '```\n' + header + '\n' + divider + '\n' + lines.join('\n') + '\n```';
 }
 
+const DEFAULT_BOT_PHONE = '263781439668';
+
 function resolveBotPhone(botPhone) {
   if (botPhone && String(botPhone).trim()) return String(botPhone).trim();
   if (process.env.BOT_PHONE_NUMBER && process.env.BOT_PHONE_NUMBER.trim()) {
@@ -110,7 +112,7 @@ function resolveBotPhone(botPhone) {
       if (connected) return connected;
     }
   } catch (_) {}
-  return '';
+  return DEFAULT_BOT_PHONE;
 }
 
 function generateBookingLink(botPhone, bookingCode) {
