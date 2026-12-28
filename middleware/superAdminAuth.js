@@ -10,18 +10,22 @@ function requireSuperAdmin(req, res, next) {
   return res.redirect('/admin/login');
 }
 
-// Function to check credentials against database
-async function authenticateSuperAdmin(username, password) {
+// Function to check credentials (email or username + password) against database
+// Returns the admin record on success, or null on failure (truthy/falsy compatible)
+async function authenticateSuperAdmin(identifier, password) {
   try {
-    const admin = await superAdminModel.findByUsername(username);
+    const admin = typeof superAdminModel.findByIdentifier === 'function'
+      ? await superAdminModel.findByIdentifier(identifier)
+      : await superAdminModel.findByUsername(identifier);
     if (!admin) {
-      return false;
+      return null;
     }
-    
-    return await superAdminModel.verifyPassword(admin, password);
+
+    const ok = await superAdminModel.verifyPassword(admin, password);
+    return ok ? admin : null;
   } catch (err) {
     logger.error(`Authentication error: ${err.message}`);
-    return false;
+    return null;
   }
 }
 

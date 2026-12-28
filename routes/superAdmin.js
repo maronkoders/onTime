@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const router = express.Router();
 const { requireSuperAdmin, authenticateSuperAdmin } = require('../middleware/superAdminAuth');
 const tenantModel = require('../models/tenant');
@@ -8,19 +9,95 @@ const subscriptionFeeModel = require('../models/subscriptionFee');
 const serviceProviderTypeModel = require('../models/serviceProviderType');
 const systemSettingsModel = require('../models/systemSettings');
 const superAdminModel = require('../models/superAdmin');
+const emailService = require('../services/email');
 const { toHarareTime, formatTime, formatDateLong } = require('../utils/time');
 const logger = require('../utils/logger');
 
-async function loadSettingsData() {
+function setFlashToast(req, type, message) {
+  if (!req || !req.session || !message) return;
+  req.session.toast = { type: type || 'info', message: String(message) };
+}
+
+function consumeFlashToast(req) {
+  if (!req || !req.session || !req.session.toast) return null;
+  const toast = req.session.toast;
+  delete req.session.toast;
+  return toast;
+}
+
+function renderToastMarkup(toast) {
+  if (!toast || !toast.message) return '';
+  const type = ['success', 'error', 'info'].includes(toast.type) ? toast.type : 'info';
+  const icons = { success: '✅', error: '❌', info: 'ℹ️' };
+  const colors = {
+    success: { bg: '#065f46', border: '#10b981', bar: '#34d399' },
+    error: { bg: '#991b1b', border: '#ef4444', bar: '#f87171' },
+    info: { bg: '#1e3a8a', border: '#3b82f6', bar: '#60a5fa' },
+  }[type];
+
+  return `
+<div id="ontime-toast" role="status" aria-live="polite" data-toast-type="${type}" style="position:fixed;top:20px;right:20px;z-index:9999;max-width:380px;min-width:260px;background:${colors.bg};color:#ffffff;border-left:4px solid ${colors.border};border-radius:10px;box-shadow:0 12px 30px rgba(0,0,0,0.22);padding:14px 16px 18px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14px;line-height:1.45;display:flex;align-items:flex-start;gap:10px;overflow:hidden;animation:ontimeToastIn 0.25s ease-out;">
+  <span style="font-size:16px;flex-shrink:0;">${icons[type]}</span>
+  <span style="flex:1;word-break:break-word;">${escapeHtml(toast.message)}</span>
+  <button type="button" aria-label="Close notification" onclick="var t=document.getElementById('ontime-toast');if(t)t.remove();" style="background:none;border:none;color:rgba(255,255,255,0.85);font-size:18px;line-height:1;cursor:pointer;padding:0 2px;flex-shrink:0;">&times;</button>
+  <div style="position:absolute;left:0;bottom:0;height:3px;width:100%;background:${colors.bar};animation:ontimeToastBar 4.5s linear forwards;"></div>
+</div>
+<style>
+  @keyframes ontimeToastIn { from { opacity: 0; transform: translateY(-10px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+  @keyframes ontimeToastBar { from { width: 100%; } to { width: 0%; } }
+</style>
+<script>
+  setTimeout(function() {
+    var t = document.getElementById('ontime-toast');
+    if (t) {
+      t.style.transition = 'opacity 0.25s ease, transform 0.25s ease';
+      t.style.opacity = '0';
+      t.style.transform = 'translateY(-8px)';
+      setTimeout(function() { if (t && t.parentNode) t.parentNode.removeChild(t); }, 260);
+    }
+  }, 4500);
+</script>`;
+}
+
+// Automatically inject flash toast notifications into all rendered Super Admin HTML pages
+router.use((req, res, next) => {
+  const originalSend = res.send.bind(res);
+  res.send = function sendWithToast(body) {
+    if (typeof body === 'string' && body.includes('</body>')) {
+      const toast = consumeFlashToast(req);
+      if (toast) {
+        body = body.replace('</body>', `${renderToastMarkup(toast)}\n</body>`);
+      }
+    }
+    return originalSend(body);
+  };
+  next();
+});
+
+async function loadSettingsData(username = '') {
   let subscriptionFees = [];
   let trialPeriodDays = systemSettingsModel.DEFAULT_TRIAL_PERIOD_DAYS;
   let maxReschedules = systemSettingsModel.DEFAULT_MAX_RESCHEDULES;
   let serviceProviderTypes = [];
-  const [feesResult, trialResult, rescheduleResult, typesResult] = await Promise.allSettled([
+  let adminEmail = '';
+  let emailConfig = {
+    host: '',
+    port: 587,
+    secure: false,
+    user: '',
+    hasPassword: false,
+    from: '',
+    otpEnabled: true,
+    isConfigured: false,
+  };
+
+  const [feesResult, trialResult, rescheduleResult, typesResult, adminResult, emailConfigResult] = await Promise.allSettled([
     subscriptionFeeModel.getAll(),
     systemSettingsModel.getTrialPeriodDays(),
     systemSettingsModel.getMaxReschedules(),
     serviceProviderTypeModel.getAll(),
+    username ? superAdminModel.findByUsername(username) : Promise.resolve(null),
+    emailService.getEmailConfig(),
   ]);
   if (feesResult.status === 'fulfilled') {
     subscriptionFees = feesResult.value;
@@ -42,11 +119,22 @@ async function loadSettingsData() {
   } else {
     logger.warn(`Could not load service provider types: ${typesResult.reason?.message}`);
   }
-  return { subscriptionFees, trialPeriodDays, maxReschedules, serviceProviderTypes };
+  if (adminResult.status === 'fulfilled' && adminResult.value) {
+    adminEmail = adminResult.value.email || '';
+  }
+  if (emailConfigResult.status === 'fulfilled' && emailConfigResult.value) {
+    emailConfig = emailConfigResult.value;
+  } else if (emailConfigResult.status === 'rejected') {
+    logger.warn(`Could not load email config: ${emailConfigResult.reason?.message}`);
+  }
+
+  return { subscriptionFees, trialPeriodDays, maxReschedules, serviceProviderTypes, adminEmail, emailConfig };
 }
 
 async function renderSettingsPage(req, res, { error = null, success = null } = {}) {
-  const data = await loadSettingsData();
+  if (error) setFlashToast(req, 'error', error);
+  else if (success) setFlashToast(req, 'success', success);
+  const data = await loadSettingsData(req.session?.username || '');
   res.send(getSettingsPage({
     ...data,
     username: req.session.username,
@@ -63,18 +151,136 @@ router.get('/login', (req, res) => {
   res.send(getLoginPage());
 });
 
-// Login handler (POST)
+// Login handler (POST) — supports email or username + optional email OTP verification
 router.post('/login', async (req, res) => {
-  const { username, password } = req.body;
-  
-  const isAuthenticated = await authenticateSuperAdmin(username, password);
-  if (isAuthenticated) {
-    req.session.isSuperAdmin = true;
-    req.session.username = username;
+  const identifier = (req.body.identifier || req.body.username || '').trim();
+  const password = req.body.password || '';
+
+  const admin = await authenticateSuperAdmin(identifier, password);
+  if (!admin) {
+    setFlashToast(req, 'error', 'Invalid email/username or password.');
+    return res.send(getLoginPage('Invalid email/username or password'));
+  }
+
+  // Check if email OTP verification should be triggered
+  let emailConfig = { isConfigured: false, otpEnabled: true };
+  try {
+    emailConfig = await emailService.getEmailConfig();
+  } catch (err) {
+    logger.warn(`Could not load email config during login: ${err.message}`);
+  }
+
+  if (admin.email && emailConfig.isConfigured && emailConfig.otpEnabled) {
+    try {
+      const otpCode = String(crypto.randomInt(100000, 1000000));
+      await superAdminModel.setLoginOtp(admin.id, otpCode, 10);
+      await emailService.sendLoginVerificationCode({
+        to: admin.email,
+        code: otpCode,
+        username: admin.username,
+        expiresMinutes: 10,
+      });
+
+      req.session.pendingAdminAuth = {
+        adminId: admin.id,
+        username: admin.username,
+        email: admin.email,
+      };
+      setFlashToast(req, 'info', `Verification code sent to ${emailService.maskEmail(admin.email)}.`);
+      return res.redirect('/admin/login/verify');
+    } catch (err) {
+      logger.error(`Failed to send login verification code: ${err.message}`);
+      setFlashToast(req, 'error', `Failed to send verification code email: ${err.message}`);
+      return res.send(getLoginPage(`Could not send verification email: ${err.message}`));
+    }
+  }
+
+  req.session.isSuperAdmin = true;
+  req.session.username = admin.username;
+  req.session.email = admin.email || null;
+  if (!admin.email || !emailConfig.isConfigured) {
+    setFlashToast(req, 'info', 'Signed in. Add your login email & SMTP settings in Settings to enable email verification codes.');
+  } else {
+    setFlashToast(req, 'success', 'Signed in successfully.');
+  }
+  return res.redirect('/admin/overview');
+});
+
+// Email OTP Verification page (GET)
+router.get('/login/verify', (req, res) => {
+  if (req.session && req.session.isSuperAdmin) {
     return res.redirect('/admin/overview');
   }
-  
-  res.send(getLoginPage('Invalid username or password'));
+  const pending = req.session && req.session.pendingAdminAuth;
+  if (!pending) {
+    return res.redirect('/admin/login');
+  }
+  res.send(getVerifyOtpPage({ maskedEmail: emailService.maskEmail(pending.email) }));
+});
+
+// Email OTP Verification handler (POST)
+router.post('/login/verify', async (req, res) => {
+  const pending = req.session && req.session.pendingAdminAuth;
+  if (!pending) {
+    setFlashToast(req, 'error', 'Your login session expired. Please sign in again.');
+    return res.redirect('/admin/login');
+  }
+
+  const code = String(req.body.code || '').replace(/\s+/g, '');
+  if (!/^\d{6}$/.test(code)) {
+    setFlashToast(req, 'error', 'Please enter the 6-digit verification code.');
+    return res.send(getVerifyOtpPage({
+      maskedEmail: emailService.maskEmail(pending.email),
+      error: 'Please enter a valid 6-digit verification code.',
+    }));
+  }
+
+  try {
+    const result = await superAdminModel.verifyLoginOtp(pending.adminId, code);
+    if (!result.valid) {
+      setFlashToast(req, 'error', result.reason);
+      return res.send(getVerifyOtpPage({
+        maskedEmail: emailService.maskEmail(pending.email),
+        error: result.reason,
+      }));
+    }
+
+    delete req.session.pendingAdminAuth;
+    req.session.isSuperAdmin = true;
+    req.session.username = pending.username;
+    req.session.email = pending.email;
+    setFlashToast(req, 'success', 'Verification complete. Welcome back!');
+    return res.redirect('/admin/overview');
+  } catch (err) {
+    logger.error(`OTP verification error: ${err.message}`);
+    setFlashToast(req, 'error', 'Error verifying code. Please try again.');
+    return res.redirect('/admin/login/verify');
+  }
+});
+
+// Resend Email OTP (POST)
+router.post('/login/resend-otp', async (req, res) => {
+  const pending = req.session && req.session.pendingAdminAuth;
+  if (!pending) {
+    setFlashToast(req, 'error', 'Your login session expired. Please sign in again.');
+    return res.redirect('/admin/login');
+  }
+
+  try {
+    const otpCode = String(crypto.randomInt(100000, 1000000));
+    await superAdminModel.setLoginOtp(pending.adminId, otpCode, 10);
+    await emailService.sendLoginVerificationCode({
+      to: pending.email,
+      code: otpCode,
+      username: pending.username,
+      expiresMinutes: 10,
+    });
+    setFlashToast(req, 'success', `A new verification code was sent to ${emailService.maskEmail(pending.email)}.`);
+  } catch (err) {
+    logger.error(`Resend OTP error: ${err.message}`);
+    setFlashToast(req, 'error', `Failed to resend verification code: ${err.message}`);
+  }
+  return res.redirect('/admin/login/verify');
 });
 
 // Logout
@@ -165,6 +371,71 @@ router.post('/settings/update-password', requireSuperAdmin, async (req, res) => 
   }
 });
 
+// Update super admin login email
+router.post('/settings/update-email', requireSuperAdmin, async (req, res) => {
+  try {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setFlashToast(req, 'error', 'Please enter a valid email address.');
+      return res.redirect('/admin/settings');
+    }
+    await superAdminModel.updateEmail(req.session.username, email);
+    req.session.email = email;
+    setFlashToast(req, 'success', `Login email updated to ${email}.`);
+    return res.redirect('/admin/settings');
+  } catch (err) {
+    logger.error(`Update email error: ${err.message}`);
+    setFlashToast(req, 'error', err.message || 'Error updating email.');
+    return res.redirect('/admin/settings');
+  }
+});
+
+// Update SMTP & email verification settings
+router.post('/settings/email', requireSuperAdmin, async (req, res) => {
+  try {
+    const { smtpHost, smtpPort, smtpSecure, smtpUser, smtpPass, smtpFrom, emailOtpEnabled } = req.body;
+    await emailService.saveEmailConfig({
+      host: smtpHost,
+      port: smtpPort,
+      secure: smtpSecure === 'true' || smtpSecure === 'on' || smtpSecure === true,
+      user: smtpUser,
+      pass: smtpPass,
+      from: smtpFrom,
+      otpEnabled: emailOtpEnabled === 'true' || emailOtpEnabled === 'on' || emailOtpEnabled === true,
+    });
+    setFlashToast(req, 'success', 'Email & login verification settings saved.');
+    return res.redirect('/admin/settings');
+  } catch (err) {
+    logger.error(`Update email settings error: ${err.message}`);
+    setFlashToast(req, 'error', err.message || 'Error saving email settings.');
+    return res.redirect('/admin/settings');
+  }
+});
+
+// Send test email to verify SMTP configuration
+router.post('/settings/email/test', requireSuperAdmin, async (req, res) => {
+  try {
+    const admin = await superAdminModel.findByUsername(req.session.username);
+    const to = String(req.body.testEmail || admin?.email || '').trim();
+    if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+      setFlashToast(req, 'error', 'Set your login email first (or enter a valid recipient email) to send a test email.');
+      return res.redirect('/admin/settings');
+    }
+    await emailService.sendEmail({
+      to,
+      subject: 'OnTime Admin — Test Email Successful',
+      text: `Hi ${req.session.username},\n\nYour OnTime Super Admin email settings are working properly! You will receive 6-digit verification codes at this address when signing in.\n\n— OnTime`,
+      html: `<p>Hi <strong>${escapeHtml(req.session.username)}</strong>,</p><p>Your <strong>OnTime Super Admin</strong> email settings are working properly! You will receive 6-digit verification codes at this address when signing in.</p>`,
+    });
+    setFlashToast(req, 'success', `Test email sent to ${to}.`);
+    return res.redirect('/admin/settings');
+  } catch (err) {
+    logger.error(`Send test email error: ${err.message}`);
+    setFlashToast(req, 'error', `Test email failed: ${err.message}`);
+    return res.redirect('/admin/settings');
+  }
+});
+
 // Create subscription fee
 router.post('/settings/subscription-fees', requireSuperAdmin, async (req, res) => {
   try {
@@ -175,10 +446,12 @@ router.post('/settings/subscription-fees', requireSuperAdmin, async (req, res) =
       price: parseFloat(price),
       description
     });
+    setFlashToast(req, 'success', `Subscription plan "${name}" created.`);
     res.redirect('/admin/settings');
   } catch (err) {
     logger.error(`Create subscription fee error: ${err.message}`);
-    res.status(500).send('Error creating subscription fee');
+    setFlashToast(req, 'error', err.message || 'Error creating subscription plan.');
+    res.redirect('/admin/settings');
   }
 });
 
@@ -193,10 +466,12 @@ router.post('/settings/subscription-fees/:id/update', requireSuperAdmin, async (
       price: parseFloat(price),
       description
     });
+    setFlashToast(req, 'success', `Subscription plan "${name}" updated.`);
     res.redirect('/admin/settings');
   } catch (err) {
     logger.error(`Update subscription fee error: ${err.message}`);
-    res.status(500).send('Error updating subscription fee');
+    setFlashToast(req, 'error', err.message || 'Error updating subscription plan.');
+    res.redirect('/admin/settings');
   }
 });
 
@@ -205,10 +480,12 @@ router.post('/settings/subscription-fees/:id/delete', requireSuperAdmin, async (
   try {
     const id = parseInt(req.params.id);
     await subscriptionFeeModel.remove(id);
+    setFlashToast(req, 'success', 'Subscription plan deleted.');
     res.redirect('/admin/settings');
   } catch (err) {
     logger.error(`Delete subscription fee error: ${err.message}`);
-    res.status(500).send('Error deleting subscription fee');
+    setFlashToast(req, 'error', err.message || 'Error deleting subscription plan.');
+    res.redirect('/admin/settings');
   }
 });
 
@@ -223,10 +500,12 @@ router.post('/settings/trial-period', requireSuperAdmin, async (req, res) => {
     }
     
     await systemSettingsModel.setTrialPeriodDays(daysNum);
+    setFlashToast(req, 'success', `Trial period updated to ${daysNum} ${daysNum === 1 ? 'day' : 'days'}.`);
     res.redirect('/admin/settings');
   } catch (err) {
     logger.error(`Update trial period error: ${err.message}`);
-    res.status(500).send('Error updating trial period');
+    setFlashToast(req, 'error', err.message || 'Error updating trial period.');
+    res.redirect('/admin/settings');
   }
 });
 
@@ -241,10 +520,18 @@ router.post('/settings/reschedule-limit', requireSuperAdmin, async (req, res) =>
     }
 
     await systemSettingsModel.setMaxReschedules(limitNum);
+    setFlashToast(
+      req,
+      'success',
+      limitNum === 0
+        ? 'Rescheduling disabled (limit set to 0).'
+        : `Rescheduling limit updated to ${limitNum} per appointment.`
+    );
     res.redirect('/admin/settings');
   } catch (err) {
     logger.error(`Update reschedule limit error: ${err.message}`);
-    res.status(500).send('Error updating reschedule limit');
+    setFlashToast(req, 'error', err.message || 'Error updating reschedule limit.');
+    res.redirect('/admin/settings');
   }
 });
 
@@ -257,6 +544,7 @@ router.post('/settings/service-provider-types', requireSuperAdmin, async (req, r
       isActive: req.body.isActive === 'true' || req.body.isActive === true,
       sortOrder: req.body.sortOrder,
     });
+    setFlashToast(req, 'success', `Provider type "${req.body.name}" added.`);
     res.redirect('/admin/settings');
   } catch (err) {
     logger.error(`Create service provider type error: ${err.message}`);
@@ -274,6 +562,7 @@ router.post('/settings/service-provider-types/:id/update', requireSuperAdmin, as
       isActive: req.body.isActive === 'true' || req.body.isActive === true,
       sortOrder: req.body.sortOrder,
     });
+    setFlashToast(req, 'success', `Provider type "${req.body.name}" updated.`);
     res.redirect('/admin/settings');
   } catch (err) {
     logger.error(`Update service provider type error: ${err.message}`);
@@ -286,6 +575,7 @@ router.post('/settings/service-provider-types/:id/delete', requireSuperAdmin, as
   try {
     const id = parseInt(req.params.id, 10);
     await serviceProviderTypeModel.remove(id);
+    setFlashToast(req, 'success', 'Provider type deleted.');
     res.redirect('/admin/settings');
   } catch (err) {
     logger.error(`Delete service provider type error: ${err.message}`);
@@ -314,97 +604,112 @@ router.get('/salon/:id', requireSuperAdmin, async (req, res) => {
 
 // Activate salon (protected)
 router.post('/salon/:id/activate', requireSuperAdmin, async (req, res) => {
+  const salonId = parseInt(req.params.id, 10);
   try {
-    const salonId = parseInt(req.params.id, 10);
     await tenantModel.activateTenant(salonId);
+    setFlashToast(req, 'success', 'Salon activated successfully.');
     res.redirect(`/admin/salon/${salonId}`);
   } catch (err) {
     logger.error(`Activate salon error: ${err.message}`);
-    res.status(500).send('Error activating salon');
+    setFlashToast(req, 'error', err.message || 'Error activating salon.');
+    res.redirect(`/admin/salon/${salonId}`);
   }
 });
 
 // Deactivate salon (protected)
 router.post('/salon/:id/deactivate', requireSuperAdmin, async (req, res) => {
+  const salonId = parseInt(req.params.id, 10);
   try {
-    const salonId = parseInt(req.params.id, 10);
     await tenantModel.deactivateTenant(salonId);
+    setFlashToast(req, 'success', 'Salon deactivated.');
     res.redirect(`/admin/salon/${salonId}`);
   } catch (err) {
     logger.error(`Deactivate salon error: ${err.message}`);
-    res.status(500).send('Error deactivating salon');
+    setFlashToast(req, 'error', err.message || 'Error deactivating salon.');
+    res.redirect(`/admin/salon/${salonId}`);
   }
 });
 
 // Extend trial (protected)
 router.post('/salon/:id/extend-trial', requireSuperAdmin, async (req, res) => {
+  const salonId = parseInt(req.params.id, 10);
   try {
-    const salonId = parseInt(req.params.id, 10);
     const days = parseInt(req.body.days, 10) || 14;
     await tenantModel.extendTrial(salonId, days);
+    setFlashToast(req, 'success', `Trial extended by ${days} days.`);
     res.redirect(`/admin/salon/${salonId}`);
   } catch (err) {
     logger.error(`Extend trial error: ${err.message}`);
-    res.status(500).send('Error extending trial');
+    setFlashToast(req, 'error', err.message || 'Error extending trial.');
+    res.redirect(`/admin/salon/${salonId}`);
   }
 });
 
 // Activate subscription (protected)
 router.post('/salon/:id/activate-subscription', requireSuperAdmin, async (req, res) => {
+  const salonId = parseInt(req.params.id, 10);
   try {
-    const salonId = parseInt(req.params.id, 10);
     const days = parseInt(req.body.days, 10) || 30;
     await tenantModel.activateSubscription(salonId, days);
+    setFlashToast(req, 'success', `Subscription activated for ${days} days.`);
     res.redirect(`/admin/salon/${salonId}`);
   } catch (err) {
     logger.error(`Activate subscription error: ${err.message}`);
-    res.status(500).send('Error activating subscription');
+    setFlashToast(req, 'error', err.message || 'Error activating subscription.');
+    res.redirect(`/admin/salon/${salonId}`);
   }
 });
 
 // Toggle customer reminders (protected)
 router.post('/salon/:id/toggle-reminders', requireSuperAdmin, async (req, res) => {
+  const salonId = parseInt(req.params.id, 10);
   try {
-    const salonId = parseInt(req.params.id, 10);
     const { sendCustomerReminders } = req.body;
     const enabled = sendCustomerReminders === 'true';
     await tenantModel.updateCustomerRemindersSetting(salonId, enabled);
+    setFlashToast(req, 'success', `Customer reminders ${enabled ? 'enabled' : 'disabled'}.`);
     res.redirect(`/admin/salon/${salonId}`);
   } catch (err) {
     logger.error(`Toggle customer reminders error: ${err.message}`);
-    res.status(500).send('Error updating customer reminders setting');
+    setFlashToast(req, 'error', err.message || 'Error updating customer reminders.');
+    res.redirect(`/admin/salon/${salonId}`);
   }
 });
 
 // Update salon service provider type (protected)
 router.post('/salon/:id/service-provider-type', requireSuperAdmin, async (req, res) => {
+  const salonId = parseInt(req.params.id, 10);
   try {
-    const salonId = parseInt(req.params.id, 10);
     const typeId = req.body.serviceProviderTypeId ? parseInt(req.body.serviceProviderTypeId, 10) : null;
     if (typeId) {
       const type = await serviceProviderTypeModel.findById(typeId);
       if (!type) {
-        return res.status(400).send('Service provider type not found');
+        setFlashToast(req, 'error', 'Service provider type not found.');
+        return res.redirect(`/admin/salon/${salonId}`);
       }
     }
     await tenantModel.updateServiceProviderType(salonId, typeId);
+    setFlashToast(req, 'success', 'Service provider type updated.');
     res.redirect(`/admin/salon/${salonId}`);
   } catch (err) {
     logger.error(`Update service provider type error: ${err.message}`);
-    res.status(500).send('Error updating service provider type');
+    setFlashToast(req, 'error', err.message || 'Error updating service provider type.');
+    res.redirect(`/admin/salon/${salonId}`);
   }
 });
 
 // Mark a confirmed appointment as Done/Completed (protected)
 router.post('/salon/:id/appointment/:apptId/complete', requireSuperAdmin, async (req, res) => {
+  const salonId = parseInt(req.params.id, 10);
+  const apptId = parseInt(req.params.apptId, 10);
   try {
-    const salonId = parseInt(req.params.id, 10);
-    const apptId = parseInt(req.params.apptId, 10);
     await appointmentModel.markCompleted(apptId, salonId);
+    setFlashToast(req, 'success', `Appointment #${apptId} marked as completed.`);
     res.redirect(`/admin/salon/${salonId}`);
   } catch (err) {
     logger.error(`Mark appointment completed error: ${err.message}`);
-    res.status(500).send('Error updating appointment status');
+    setFlashToast(req, 'error', err.message || 'Error updating appointment status.');
+    res.redirect(`/admin/salon/${salonId}`);
   }
 });
 
@@ -427,8 +732,10 @@ router.post('/salon/:id/delete', requireSuperAdmin, async (req, res) => {
     }
 
     const deleted = await tenantModel.deleteTenant(salonId);
+    const deletedLabel = deleted ? deleted.name : existing.name;
     logger.warn(`Super admin "${req.session?.username || 'unknown'}" deleted salon #${salonId} (${existing.name})`);
-    return res.redirect(`/admin/salons?deleted=${encodeURIComponent(deleted ? deleted.name : existing.name)}`);
+    setFlashToast(req, 'success', `Salon "${deletedLabel}" permanently deleted.`);
+    return res.redirect(`/admin/salons?deleted=${encodeURIComponent(deletedLabel)}`);
   } catch (err) {
     logger.error(`Delete salon error: ${err.message}`);
     return res.status(500).send('Error deleting salon');
@@ -722,11 +1029,11 @@ function getLoginPage(error = '') {
     ${error ? `<div class="error">${error}</div>` : ''}
     <form method="POST" action="/admin/login" id="loginForm">
       <div class="form-group">
-        <label for="username">Username</label>
+        <label for="username">Email or Username</label>
         <div class="input-wrapper">
-          <input type="text" id="username" name="username" required autofocus>
+          <input type="text" id="username" name="identifier" placeholder="admin@example.com or username" required autofocus>
         </div>
-        <div id="username-msg" class="validation-msg">Please enter your username</div>
+        <div id="username-msg" class="validation-msg">Please enter your email or username</div>
       </div>
       <div class="form-group">
         <label for="password">Password</label>
@@ -789,6 +1096,105 @@ function getLoginPage(error = '') {
     // Initial check
     checkForm();
   </script>
+</body>
+</html>`;
+}
+
+function getVerifyOtpPage({ maskedEmail = '', error = '' } = {}) {
+  return `
+<!DOCTYPE html>
+<html>
+<head>
+  <title>OnTime Super Admin - Verify Login Code</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .login-container {
+      background: white;
+      padding: 40px;
+      border-radius: 16px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+      width: 100%;
+      max-width: 420px;
+    }
+    h1 { color: #333; margin-bottom: 8px; font-size: 24px; text-align: center; }
+    .subtitle { color: #666; text-align: center; margin-bottom: 24px; font-size: 14px; line-height: 1.5; }
+    .form-group { margin-bottom: 20px; }
+    label { display: block; margin-bottom: 8px; color: #444; font-weight: 500; font-size: 14px; }
+    input[type="text"] {
+      width: 100%;
+      padding: 14px;
+      border: 2px solid #e1e5e9;
+      border-radius: 8px;
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: 8px;
+      text-align: center;
+      transition: border-color 0.2s;
+    }
+    input[type="text"]:focus { outline: none; border-color: #667eea; }
+    .btn-primary {
+      width: 100%;
+      padding: 14px;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+      border: none;
+      border-radius: 8px;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-secondary {
+      width: 100%;
+      padding: 10px;
+      background: #f1f5f9;
+      color: #334155;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      margin-top: 12px;
+    }
+    .error {
+      background: #fee2e2;
+      color: #b91c1c;
+      padding: 12px;
+      border-radius: 8px;
+      margin-bottom: 20px;
+      font-size: 14px;
+    }
+    .logo { text-align: center; margin-bottom: 16px; font-size: 44px; }
+    .back-link { display: block; text-align: center; margin-top: 16px; color: #667eea; text-decoration: none; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="login-container">
+    <div class="logo">🔐</div>
+    <h1>Check Your Email</h1>
+    <p class="subtitle">We sent a 6-digit verification code to <strong>${escapeHtml(maskedEmail)}</strong>. Enter it below to finish signing in (expires in 10 minutes).</p>
+    ${error ? `<div class="error">${escapeHtml(error)}</div>` : ''}
+    <form method="POST" action="/admin/login/verify" id="verifyOtpForm">
+      <div class="form-group">
+        <label for="otpCode">Verification Code</label>
+        <input type="text" id="otpCode" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required autofocus autocomplete="one-time-code">
+      </div>
+      <button type="submit" class="btn-primary">Verify &amp; Sign In</button>
+    </form>
+    <form method="POST" action="/admin/login/resend-otp">
+      <button type="submit" class="btn-secondary">Resend Verification Code</button>
+    </form>
+    <a href="/admin/login" class="back-link">&larr; Back to Sign In</a>
+  </div>
 </body>
 </html>`;
 }
@@ -2769,6 +3175,8 @@ function getSettingsPage({
   trialPeriodDays = systemSettingsModel.DEFAULT_TRIAL_PERIOD_DAYS,
   maxReschedules = systemSettingsModel.DEFAULT_MAX_RESCHEDULES,
   serviceProviderTypes = [],
+  adminEmail = '',
+  emailConfig = {},
   username = '',
   error = null,
   success = null,
@@ -3122,14 +3530,23 @@ function getSettingsPage({
     <div class="settings-grid">
       <div class="settings-card">
         <div class="card-header">
-          <h3>👤 Profile</h3>
+          <h3>👤 Profile &amp; Login Email</h3>
         </div>
         <div class="card-body">
           <div class="form-group">
             <label>Username</label>
             <input type="text" value="${escapeHtml(username)}" disabled>
           </div>
-          <p style="color: #64748b; font-size: 14px;">Your username cannot be changed.</p>
+          <form method="POST" action="/admin/settings/update-email" id="emailProfileForm">
+            <div class="form-group">
+              <label for="adminEmail">Login Email (for Email Login &amp; OTP Codes)</label>
+              <input type="email" id="adminEmail" name="email" value="${escapeHtml(adminEmail || '')}" placeholder="you@example.com" required>
+              <p style="color: #64748b; font-size: 13px; margin-top: 6px;">
+                Sign in with this email instead of your username and receive a 6-digit verification code on every login.
+              </p>
+            </div>
+            <button type="submit" class="btn btn-primary">Save Login Email</button>
+          </form>
         </div>
       </div>
       
@@ -3202,6 +3619,65 @@ function getSettingsPage({
               </p>
             </div>
             <button type="submit" id="rescheduleLimitBtn" class="btn btn-primary">Update Reschedule Limit</button>
+          </form>
+        </div>
+      </div>
+
+      <div class="settings-card full-width">
+        <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
+          <h3>📧 Email &amp; Login Verification (SMTP)</h3>
+          <span style="font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;${emailConfig.isConfigured ? 'background:#d1fae5;color:#047857;' : 'background:#fef3c7;color:#92400e;'}">
+            ${emailConfig.isConfigured ? '✅ Configured' : '⚠️ Not Configured'}
+          </span>
+        </div>
+        <div class="card-body">
+          <p style="color: #64748b; font-size: 14px; margin-bottom: 16px;">
+            Configure your SMTP server (e.g. Gmail App Password, Brevo, Zoho, or Resend SMTP) to send 6-digit login verification codes to your admin email on every sign-in.
+          </p>
+          <form method="POST" action="/admin/settings/email" id="emailSettingsForm">
+            <div class="form-row">
+              <div class="form-group">
+                <label for="smtpHost">SMTP Host</label>
+                <input type="text" id="smtpHost" name="smtpHost" value="${escapeHtml(emailConfig.host || '')}" placeholder="smtp.gmail.com" required>
+              </div>
+              <div class="form-group">
+                <label for="smtpPort">SMTP Port</label>
+                <input type="number" id="smtpPort" name="smtpPort" value="${emailConfig.port || 587}" min="1" max="65535" required>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="smtpUser">SMTP Username / Email</label>
+                <input type="text" id="smtpUser" name="smtpUser" value="${escapeHtml(emailConfig.user || '')}" placeholder="yourname@gmail.com" required>
+              </div>
+              <div class="form-group">
+                <label for="smtpPass">SMTP Password / App Password</label>
+                <input type="password" id="smtpPass" name="smtpPass" placeholder="${emailConfig.hasPassword ? 'Saved (leave blank to keep existing)' : 'Enter SMTP password or app password'}">
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="smtpFrom">From Address</label>
+                <input type="text" id="smtpFrom" name="smtpFrom" value="${escapeHtml(emailConfig.from || '')}" placeholder="OnTime Admin <yourname@gmail.com>">
+              </div>
+              <div class="form-group" style="display:flex;flex-direction:column;justify-content:center;gap:10px;padding-top:16px;">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:0;">
+                  <input type="checkbox" name="smtpSecure" value="true" ${emailConfig.secure ? 'checked' : ''} style="width:auto;">
+                  Use SSL/TLS (check for port 465; uncheck for STARTTLS port 587)
+                </label>
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:0;">
+                  <input type="checkbox" name="emailOtpEnabled" value="true" ${emailConfig.otpEnabled !== false ? 'checked' : ''} style="width:auto;">
+                  Require 6-digit email verification code on every login
+                </label>
+              </div>
+            </div>
+            <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:8px;">
+              <button type="submit" class="btn btn-primary">Save Email Settings</button>
+            </div>
+          </form>
+          <form method="POST" action="/admin/settings/email/test" style="margin-top:14px;padding-top:14px;border-top:1px solid #e2e8f0;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+            <input type="email" name="testEmail" value="${escapeHtml(adminEmail || '')}" placeholder="recipient@example.com" style="max-width:280px;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;">
+            <button type="submit" class="btn btn-sm" style="background:#0f172a;color:#fff;padding:10px 16px;">Send Test Email</button>
           </form>
         </div>
       </div>
@@ -3585,6 +4061,11 @@ router._test = {
   getAllSalonsPage,
   getSubscriptionsPage,
   getSettingsPage,
+  getLoginPage,
+  getVerifyOtpPage,
+  renderToastMarkup,
+  setFlashToast,
+  consumeFlashToast,
 };
 
 module.exports = router;

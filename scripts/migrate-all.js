@@ -95,6 +95,11 @@ const migrations = [
     name: 'Tenant GPS Location Coordinates',
     file: 'migration_tenant_gps_location.sql',
     description: 'Adds latitude and longitude columns to tenants for WhatsApp shared GPS pins'
+  },
+  {
+    name: 'Super Admin Email Login & OTP Verification',
+    file: 'migration_super_admin_email_auth.sql',
+    description: 'Adds email and OTP verification columns to super_admins for email-based login'
   }
 ];
 
