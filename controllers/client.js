@@ -763,7 +763,7 @@ async function showClientAppointments(phone) {
         : a.status === 'pending_approval'
           ? '🔍 Payment Under Review'
           : '✅ Confirmed';
-    return `${i + 1}. *${a.service_name || 'Service'}* at *${a.salon_name}*\n   📅 ${formatDateLong(dateStr)} at ${timeStr}\n   📌 Status: ${statusBadge}\n   🆔 ID: #${a.id}`;
+    return `${formatEmojiNumber(i + 1)} *${a.service_name || 'Service'}* at *${a.salon_name}*\n   📅 ${formatDateLong(dateStr)} at ${timeStr}\n   📌 Status: ${statusBadge}\n   🆔 ID: #${a.id}`;
   });
 
   return sendMessage(
@@ -858,9 +858,9 @@ function formatDateCalendar(availableDates, unavailableDates = []) {
   const lines = [];
   let num = 1;
 
-  // Show available dates with numbers
+  // Show available dates with uniform keycap emoji numbers
   availableDates.forEach((opt) => {
-    lines.push(`${num}. ${opt.label}`);
+    lines.push(`${formatEmojiNumber(num)} ${opt.label}`);
     num++;
   });
 

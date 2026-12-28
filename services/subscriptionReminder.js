@@ -66,8 +66,8 @@ function buildReminderMessage(sub, daysRemaining, plansText) {
     `• Innbucks / Ecocash: *0775635191*\n` +
     `  (Brian H Thomas)\n\n` +
     `✅ *To renew:*\n` +
-    `1. Make payment using above details\n` +
-    `2. Reply with: *PAID <amount> <method>*\n` +
+    `1️⃣ Make payment using above details\n` +
+    `2️⃣ Reply with: *PAID <amount> <method>*\n` +
     `   Example: *PAID 10 ecocash*\n\n` +
     `Thank you for using OnTime! 🎉`;
 }
