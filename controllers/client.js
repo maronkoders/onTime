@@ -7,7 +7,7 @@ const sessionService = require('../services/session');
 const scheduler = require('../services/scheduler');
 const { sendMessage, sendImage, sendDocument } = require('../services/whatsapp');
 const { trackPendingPaymentHold } = require('../services/notifications');
-const { formatCurrency, formatEmojiNumber, formatServiceTable, generateBookingLink } = require('../utils/helpers');
+const { formatCurrency, formatEmojiNumber, formatSalonName, formatServiceTable, generateBookingLink } = require('../utils/helpers');
 const {
   isValidDate,
   isDateInPast,
@@ -198,7 +198,7 @@ async function startBooking(phone, bookingCode) {
 
     return sendMessage(
       phone,
-      `👋 *Welcome back, ${clientName}!* 💇\n\nGreat to see you again at *${tenant.name}*!\n\nPlease choose a service by typing the *NUMBER*:\n\n${table}\n\n_Type *BACK* to change your name_`
+      `👋 *Welcome back, ${clientName}!* 💇\n\nGreat to see you again at *${formatSalonName(tenant.name)}*!\n\nPlease choose a service:\n\n${table}\n\nType the *NUMBER* to select.\n_Type *BACK* to change your name_`
     );
   }
 
@@ -215,7 +215,7 @@ async function startBooking(phone, bookingCode) {
 
   return sendMessage(
     phone,
-    `Welcome to *${tenant.name}*! 💇\n📍 ${tenant.location || 'Location not set'}\n\nLet's book your appointment. What is your *name*?`
+    `Welcome to *${formatSalonName(tenant.name)}*! 💇\n📍 ${tenant.location || 'Location not set'}\n\nLet's book your appointment. What is your *name*?`
   );
 }
 

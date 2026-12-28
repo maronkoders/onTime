@@ -349,4 +349,23 @@ describe('OnTime WhatsApp Message Handler — Pass/Fail Acceptance Tests', () =>
     assert.match(reply, /Shareable Booking Link/i);
     assert.match(reply, /https:\/\/wa\.me\/\d+\?text=book%207K9P/);
   });
+
+  // Card: https://trello.com/c/t7yCuMHy
+  // Acceptance Criteria:
+  //   1. Service table removes the ID column on both salon owner and client views.
+  //   2. Headers include units: "Duration (min)" and "Price ($)" with clean numeric row values.
+  //   3. Salon name is displayed in bold Title Case.
+  it('AC8 (Clean Service Table Card): removes ID column, puts units in headers, and bolds Title Case salon name', async () => {
+    const { formatSalonName } = require('../utils/helpers');
+    assert.equal(formatSalonName('nyasha barber'), 'Nyasha Barber');
+
+    await routeMessage(MOCK_TENANT.owner_phone, '3');
+    const ownerMsg = sentMessages.at(-1).text;
+    assert.match(ownerMsg, /Services for \*Glow Studio Harare\*/);
+    assert.match(ownerMsg, /Duration \(min\)/);
+    assert.match(ownerMsg, /Price \(\$\)/);
+    assert.doesNotMatch(ownerMsg, /\bID\b/);
+    assert.doesNotMatch(ownerMsg, /120 min/);
+    assert.doesNotMatch(ownerMsg, /\$25\.00/);
+  });
 });
