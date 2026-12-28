@@ -78,9 +78,16 @@ async function handleAdminMessage(phone, body, session, tenant) {
   const subscriptionStatus = tenantModel.getSubscriptionStatus(tenant);
   let lowerBody = body.toLowerCase().trim().replace(/[.!?,]+$/g, '').trim();
 
-  // Handle global BACK command - return to main menu
-  if (lowerBody === 'back') {
+  // Global BACK / HELP precedence — always respected regardless of current state
+  if (lowerBody === 'back' || lowerBody === 'help') {
     await sessionService.clearSession(phone);
+    return showHelp(phone, tenant);
+  }
+
+  // Global CANCEL precedence when inside an active multi-step admin state
+  if (lowerBody === 'cancel' && session && session.state) {
+    await sessionService.clearSession(phone);
+    await sendMessage(phone, '❌ Operation cancelled.');
     return showHelp(phone, tenant);
   }
 
@@ -262,6 +269,8 @@ async function handleAdminState(phone, body, session, tenant) {
   const state = session.state;
 
   switch (state) {
+    case 'awaiting_hours_update':
+      return handleHoursUpdateState(phone, body, tenant);
     case 'add_service_name':
       return handleAddServiceName(phone, body, session, tenant);
     case 'add_service_duration':
@@ -313,9 +322,23 @@ async function handleRegistrationState(phone, body, session, media = null) {
   const state = session.state;
   const lowerBody = (body || '').trim().toLowerCase().replace(/[.!?,]+$/g, '').trim();
 
-  // Handle 'back' command to go to previous step
+  // Handle global BACK / CANCEL / HELP precedence during registration
   if (lowerBody === 'back') {
     return handleRegistrationGoBack(phone, session);
+  }
+  if (lowerBody === 'cancel') {
+    await sessionService.clearSession(phone);
+    return sendMessage(phone, '❌ Salon registration cancelled.\n\nType *REGISTER* anytime to start again.');
+  }
+  if (lowerBody === 'help') {
+    return sendMessage(
+      phone,
+      `ℹ️ *Registration Help*\n\n` +
+      `You are currently setting up your salon.\n` +
+      `• Reply with the requested details for the current step\n` +
+      `• Type *BACK* to return to the previous step\n` +
+      `• Type *CANCEL* to stop registration`
+    );
   }
 
   switch (state) {
@@ -1112,41 +1135,83 @@ async function removeService(phone, tenant, arg) {
 }
 
 async function showHours(phone, tenant) {
-  const wh = tenant.working_hours;
+  const wh = tenant.working_hours || {};
   const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
   const lines = days.map((d) => {
     const val = wh[d] || 'closed';
     return `*${d.charAt(0).toUpperCase() + d.slice(1)}*: ${val}`;
   });
+
+  await sessionService.setSession(phone, {
+    role: 'admin',
+    state: 'awaiting_hours_update',
+    tenant_id: tenant.id,
+    context: { prev_state: 'menu' },
+  });
+
   return sendMessage(
     phone,
-    `⏰ *Working Hours for ${tenant.name}*\n\n${lines.join('\n')}\n\nTo update: *hours <day> <time>*\nExample: *hours monday 08:00-18:00*\n\n_Type *BACK* for main menu_`
+    `⏰ *Working Hours for ${formatSalonName(tenant.name)}*\n\n${lines.join('\n')}\n\n` +
+    `To update, reply with the day and time:\n` +
+    `*Example:* hours monday 08:00-18:00\n` +
+    `_(Or: mon-fri 8am-6pm, sat 9am-2pm, sun closed)_\n\n` +
+    `_Type *BACK* or *HELP* for the main menu_`
+  );
+}
+
+async function handleHoursUpdateState(phone, body, tenant) {
+  const cleaned = String(body || '').trim();
+  const arg = cleaned.toLowerCase().startsWith('hours ')
+    ? cleaned.substring('hours'.length).trim()
+    : cleaned;
+
+  const parsed = parseWorkingHoursInput(arg, tenant.working_hours);
+  if (!parsed || !parsed.valid) {
+    const reason = parsed && parsed.error ? parsed.error : 'Invalid working hours format.';
+    return sendMessage(
+      phone,
+      `❌ ${reason}\n\n` +
+      `Please follow the example:\n` +
+      `*hours monday 08:00-18:00*\n` +
+      `_(Or: mon-fri 8am-6pm, sat 9am-2pm, sun closed)_\n\n` +
+      `_Type *BACK* or *HELP* to return to the main menu_`
+    );
+  }
+
+  await tenantModel.updateWorkingHours(tenant.id, parsed.workingHours);
+  await sessionService.clearSession(phone);
+
+  const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+  const summary = days
+    .map((d) => `*${d.charAt(0).toUpperCase() + d.slice(1)}*: ${parsed.workingHours[d] || 'closed'}`)
+    .join('\n');
+
+  return sendMessage(
+    phone,
+    `✅ *Working hours updated!*\n\n${summary}\n\n_Type *BACK* or *HELP* for main menu_`
   );
 }
 
 async function updateHours(phone, tenant, arg) {
-  // Format: "monday 09:00-18:00" or "monday closed"
-  const parts = arg.trim().split(/\s+/);
-  if (parts.length < 2) {
-    return sendMessage(phone, 'Usage: *hours <day> <time-range or closed>*\nExample: *hours monday 08:00-18:00*');
+  const parsed = parseWorkingHoursInput(arg, tenant.working_hours);
+  if (!parsed || !parsed.valid) {
+    const reason = parsed && parsed.error ? parsed.error : 'Invalid working hours format.';
+    return sendMessage(
+      phone,
+      `❌ ${reason}\n\n` +
+      `Usage: *hours <day> <time-range or closed>*\n` +
+      `*Example:* hours monday 08:00-18:00`
+    );
   }
 
-  const day = parts[0].toLowerCase();
-  const validDays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-  if (!validDays.includes(day)) {
-    return sendMessage(phone, `Invalid day: "${day}". Use one of: ${validDays.join(', ')}`);
-  }
+  await tenantModel.updateWorkingHours(tenant.id, parsed.workingHours);
 
-  const value = parts.slice(1).join(' ').trim().toLowerCase();
-  if (value !== 'closed' && !/^\d{2}:\d{2}-\d{2}:\d{2}$/.test(value)) {
-    return sendMessage(phone, 'Invalid format. Use *HH:MM-HH:MM* or *closed*.\nExample: *hours monday 08:00-18:00*');
-  }
+  const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+  const summary = days
+    .map((d) => `*${d.charAt(0).toUpperCase() + d.slice(1)}*: ${parsed.workingHours[d] || 'closed'}`)
+    .join('\n');
 
-  const wh = { ...tenant.working_hours };
-  wh[day] = value;
-  await tenantModel.updateWorkingHours(tenant.id, wh);
-
-  return sendMessage(phone, `✅ Working hours updated!\n*${day.charAt(0).toUpperCase() + day.slice(1)}*: ${value}\n\n_Type *BACK* for main menu_`);
+  return sendMessage(phone, `✅ *Working hours updated!*\n\n${summary}\n\n_Type *BACK* for main menu_`);
 }
 
 async function listAppointments(phone, tenant) {
@@ -1352,7 +1417,7 @@ function parseTimeRangeValue(rawTime) {
   return `${open.formatted}-${close.formatted}`;
 }
 
-function parseWorkingHoursInput(input) {
+function parseWorkingHoursInput(input, baseHours = DEFAULT_WORKING_HOURS) {
   const raw = String(input || '').trim();
   if (!raw) {
     return { valid: false, error: 'Please enter your working hours.' };
@@ -1369,7 +1434,7 @@ function parseWorkingHoursInput(input) {
     sun: 'sunday', sunday: 'sunday',
   };
 
-  const result = { ...DEFAULT_WORKING_HOURS };
+  const result = { ...(baseHours || DEFAULT_WORKING_HOURS) };
   const segments = raw
     .split(/[,;\n]+/)
     .map((s) => s.trim())
