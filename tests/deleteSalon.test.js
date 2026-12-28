@@ -108,4 +108,27 @@ describe('Super Admin — Delete Salon Button & Confirmation Modal (Card https:/
     assert.deepEqual(deletedIds, [42]);
     assert.equal(redirectUrl, "/admin/salons?deleted=Dreyssah's%20Bar");
   });
+
+  // Card: https://trello.com/c/SXrSpwDg
+  // Regression test: ensure Settings, Subscriptions, and Salons pages render cleanly without ReferenceErrors
+  it('AC4 (Settings Page Fix Card): Settings, Subscriptions, and Salons pages render without errors and have valid scripts', () => {
+    const settingsHtml = superAdminRouter._test.getSettingsPage({
+      subscriptionFees: [],
+      trialPeriodDays: 14,
+      maxReschedules: 3,
+      serviceProviderTypes: [],
+      username: 'hyfos',
+    });
+    assert.match(settingsHtml, /Rescheduling Limit/);
+    assert.match(settingsHtml, /action="\/admin\/settings\/reschedule-limit"/);
+    const settingsScript = settingsHtml.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(settingsScript, 'Expected inline <script> in settings page');
+    assert.doesNotThrow(() => new vm.Script(settingsScript[1]));
+
+    const subsHtml = superAdminRouter._test.getSubscriptionsPage([MOCK_SALON], 'active', 'hyfos');
+    assert.match(subsHtml, /Manage all salons and their subscriptions/);
+
+    const salonsHtml = superAdminRouter._test.getAllSalonsPage([MOCK_SALON], 'hyfos', 'Old Salon');
+    assert.match(salonsHtml, /Old Salon/);
+  });
 });

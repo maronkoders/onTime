@@ -2711,11 +2711,6 @@ function getSubscriptionsPage(salons, activeTab, username) {
   </div>
   
   <div class="container">
-    ${deletedName ? `
-    <div style="background: #dcfce7; border: 1px solid #86efac; color: #166534; padding: 14px 18px; border-radius: 10px; margin-bottom: 20px; font-size: 14px; font-weight: 500;">
-      ✅ Salon <strong>${escapeHtml(deletedName)}</strong> has been permanently deleted.
-    </div>
-    ` : ''}
     <div class="page-header">
       <h2>${tabLabels[activeTab]}</h2>
       <p>Manage all salons and their subscriptions</p>
@@ -3116,11 +3111,6 @@ function getSettingsPage({
   </div>
   
   <div class="container">
-    ${deletedName ? `
-    <div style="background: #dcfce7; border: 1px solid #86efac; color: #166534; padding: 14px 18px; border-radius: 10px; margin-bottom: 20px; font-size: 14px; font-weight: 500;">
-      ✅ Salon <strong>${escapeHtml(deletedName)}</strong> has been permanently deleted.
-    </div>
-    ` : ''}
     <div class="page-header">
       <h2>Settings</h2>
       <p>Manage your account and subscription plans</p>
@@ -3593,6 +3583,8 @@ function formatDate(dateString) {
 router._test = {
   getSalonDetailPage,
   getAllSalonsPage,
+  getSubscriptionsPage,
+  getSettingsPage,
 };
 
 module.exports = router;
