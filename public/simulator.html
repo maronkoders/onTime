@@ -317,6 +317,9 @@
         <p>Staging WhatsApp Simulator (Text + POP + Live Logs)</p>
       </div>
       <div class="header-actions">
+        <button type="button" class="logs-toggle-btn" id="clearSessionBtn" title="Clear active phone's WhatsApp session in DB" onclick="clearActiveSession()">
+          Reset Session
+        </button>
         <button type="button" class="logs-toggle-btn" id="logsToggleBtn" onclick="toggleLogsDrawer()">
           Logs <span class="err-badge" id="errBadge">0</span>
         </button>
@@ -566,6 +569,31 @@
       } catch (_) {
         btn.textContent = 'Copy failed';
         setTimeout(() => { btn.textContent = 'Copy Errors'; }, 1500);
+      }
+    }
+
+    async function clearActiveSession() {
+      const phone = phoneInput.value.trim();
+      if (!phone) return;
+      const btn = document.getElementById('clearSessionBtn');
+      btn.disabled = true;
+      try {
+        const res = await fetch('/simulator/session/clear', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone }),
+        });
+        if (!res.ok) throw new Error('Failed to clear session');
+        chatHistory[phone] = [];
+        messagesEl.innerHTML = '<div class="system-msg">🧹 Session cleared for <b>' + escapeHtml(phone) + '</b> — ready for a fresh flow!</div>';
+        btn.textContent = 'Cleared!';
+        setTimeout(() => { btn.textContent = 'Reset Session'; }, 1500);
+      } catch (_) {
+        btn.textContent = 'Error';
+        setTimeout(() => { btn.textContent = 'Reset Session'; }, 1500);
+      } finally {
+        btn.disabled = false;
+        msgInput.focus();
       }
     }
 

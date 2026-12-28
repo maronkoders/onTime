@@ -32,4 +32,39 @@ describe('Simulator Live Log Ring Buffer', () => {
     logger.clearLogs();
     assert.equal(logger.getLogCounts().total, 0);
   });
+
+  it('POST /simulator/session/clear clears active user session for normalized phone', async () => {
+    const path = require('node:path');
+    const cleared = [];
+    const sessionPath = require.resolve(path.join(__dirname, '..', 'services', 'session.js'));
+    require.cache[sessionPath] = {
+      id: sessionPath,
+      filename: sessionPath,
+      loaded: true,
+      exports: {
+        clearSession: async (phone) => { cleared.push(phone); },
+      },
+    };
+    const simRouterPath = require.resolve(path.join(__dirname, '..', 'routes', 'simulator.js'));
+    delete require.cache[simRouterPath];
+    const simRouter = require('../routes/simulator');
+
+    const layer = simRouter.stack.find(
+      (l) => l.route && l.route.path === '/session/clear' && l.route.methods.post
+    );
+    assert.ok(layer, 'POST /session/clear route should exist');
+    const handler = layer.route.stack[layer.route.stack.length - 1].handle;
+
+    let responseBody = null;
+    await handler(
+      { body: { phone: '263775635191' } },
+      {
+        status() { return this; },
+        json(payload) { responseBody = payload; return this; },
+      }
+    );
+
+    assert.deepEqual(cleared, ['+263775635191']);
+    assert.deepEqual(responseBody, { ok: true, phone: '+263775635191' });
+  });
 });

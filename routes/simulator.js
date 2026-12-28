@@ -1,6 +1,7 @@
 const express = require('express');
 const path = require('path');
 const messageEmitter = require('../services/messageEmitter');
+const sessionService = require('../services/session');
 const { normalizePhone } = require('../utils/helpers');
 const logger = require('../utils/logger');
 
@@ -9,6 +10,23 @@ const router = express.Router();
 // Serve the simulator UI
 router.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'simulator.html'));
+});
+
+// Clear the active WhatsApp user session for a phone number (staging/dev testing helper)
+router.post('/session/clear', express.json(), async (req, res) => {
+  const { phone } = req.body || {};
+  if (!phone || !String(phone).trim()) {
+    return res.status(400).json({ error: 'phone is required' });
+  }
+  try {
+    const normalizedPhone = normalizePhone(String(phone).trim());
+    await sessionService.clearSession(normalizedPhone);
+    logger.info(`Simulator session cleared for ${normalizedPhone}`);
+    return res.json({ ok: true, phone: normalizedPhone });
+  } catch (err) {
+    logger.error(`Failed clearing simulator session: ${err.message}`);
+    return res.status(500).json({ error: err.message });
+  }
 });
 
 // SSE endpoint — streams outgoing bot messages (including simulated POP images) to the web UI
