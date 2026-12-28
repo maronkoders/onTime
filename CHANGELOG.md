@@ -18,6 +18,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.7.1] - 2026-12-28
+
+### Fixed
+- **Super Admin Settings & Subscriptions HTTP 500 Fix**: Removed stray `deletedName` banner template references from `getSettingsPage` and `getSubscriptionsPage` in `routes/superAdmin.js` (`fix/settings-page-error`) and added regression test `AC4` in `tests/deleteSalon.test.js`.
+
+---
+
 ## [1.7.0] - 2026-12-28
 
 ### Added
