@@ -20,10 +20,10 @@ const serviceSetupRouter = require('../routes/serviceSetup');
 
 const SAMPLE_TENANT = {
   id: 7,
-  name: "Glow & Style's <Salon>",
+  name: "Apex Care & <Studio>'s",
   location: 'Avondale, Harare',
   owner_phone: '+263771234567',
-  booking_code: 'GLOW',
+  booking_code: 'APEX',
   deposit_required: false,
   deposit_type: 'fixed',
   deposit_amount: 0,
@@ -35,96 +35,88 @@ const SAMPLE_TENANT = {
 };
 
 const SAMPLE_SERVICES = [
-  { id: 1, name: 'Knotless Braids', price: 25, duration_minutes: 120, service_group: null, variation_name: null },
+  { id: 1, name: 'Initial Consultation', price: 25, duration_minutes: 60, service_group: null, variation_name: null },
 ];
 
-const SAMPLE_BARBER_SERVICES = [
-  { id: 2, name: 'English Cut — Plain', price: 5, duration_minutes: 30, service_group: 'English Cut', variation_name: 'Plain' },
-  { id: 3, name: 'English Cut — Dye', price: 8, duration_minutes: 45, service_group: 'English Cut', variation_name: 'Dye' },
+const SAMPLE_GROUPED_SERVICES = [
+  { id: 2, name: 'Full Detail — Standard', price: 15, duration_minutes: 45, service_group: 'Full Detail', variation_name: 'Standard' },
+  { id: 3, name: 'Full Detail — Premium', price: 25, duration_minutes: 90, service_group: 'Full Detail', variation_name: 'Premium' },
 ];
 
-describe('Service Setup Link — Interactive Walkthrough Tooltips & Field Hints (Card https://trello.com/c/GUVrfKkd)', () => {
-  it('AC1 (Standard Mode): renders Guide trigger, 5-step walkthrough dialog, inline field tooltips, and valid JS', () => {
+describe('Service Setup Link — Universal Non-Intrusive Walkthrough & Field Hints (Card https://trello.com/c/GUVrfKkd)', () => {
+  it('AC1 (Universal Standard Mode): renders provider-agnostic copy, opt-in prompt bar, no blocking modal backdrop, inline ? tips, and valid JS', () => {
     const html = serviceSetupRouter._test.renderEditorPage({
       tenant: SAMPLE_TENANT,
       services: SAMPLE_SERVICES,
       token: 'abcdef123456',
-      bookingLink: 'https://wa.me/263781439668?text=BOOK%20GLOW',
+      bookingLink: 'https://wa.me/263781439668?text=BOOK%20APEX',
       providerBehavior: 'standard',
+      providerTypeName: 'Wellness Clinic',
     });
 
-    // Topbar replayable Guide button & escaped tenant title
-    assert.match(html, /id="startTourBtn"/);
-    assert.match(html, /onclick="startWalkthroughTour\(0\)"/);
-    assert.match(html, /Glow &amp; Style&#39;s &lt;Salon&gt;/);
+    // Provider-agnostic header & escaped business name (not hardcoded to salons/hairdressers)
+    assert.match(html, /Apex Care &amp; &lt;Studio&gt;&#39;s — Service Setup/);
+    assert.doesNotMatch(html, /Knotless Braids|Wash &amp; Blowdry|English Cut/i);
 
-    // Walkthrough spotlight backdrop + accessible dialog markup
-    assert.match(html, /id="tourBackdrop"/);
-    assert.match(html, /id="tourTooltip"[^>]*role="dialog"/);
+    // Non-intrusive: NO dark modal backdrop or aria-modal dialog
+    assert.doesNotMatch(html, /id="tourBackdrop"/);
+    assert.doesNotMatch(html, /aria-modal="true"/);
+
+    // Opt-in prompt strip + Guide toggle button + compact coach-tip region
+    assert.match(html, /id="tourPromptBar"/);
+    assert.match(html, /id="startTourBtn"[^>]*onclick="toggleWalkthroughTour\(\)"/);
+    assert.match(html, /id="tourTooltip"[^>]*role="region"/);
     assert.match(html, /id="tourStepPill"/);
     assert.match(html, /id="tourNextBtn"/);
     assert.match(html, /id="tourBackBtn"/);
-    assert.match(html, /id="tourSkipBtn"/);
 
-    // Inline contextual field help popover + ? buttons on deposit fields and service rows
+    // Inline contextual ? field tooltips
     assert.match(html, /id="inlineTipPopover"[^>]*role="tooltip"/);
     assert.match(html, /aria-label="Help: Booking Deposit"/);
-    assert.match(html, /aria-label="Help: Deposit Type"/);
-    assert.match(html, /aria-label="Help: Deposit Amount"/);
-    assert.match(html, /aria-label="Help: Payment Method"/);
-    assert.match(html, /aria-label="Help: Payment Number"/);
-    assert.match(html, /aria-label="Help: Account Name"/);
-    assert.match(html, /aria-label="Help: Hold Unpaid Slot"/);
-    assert.match(html, /aria-label="Help: Booking Policy"/);
     assert.match(html, /aria-label="Help: Service Name"/);
     assert.match(html, /aria-label="Help: Price"/);
     assert.match(html, /aria-label="Help: Duration"/);
+    assert.match(html, /aria-label="Help: Hold Unpaid Slot"/);
 
-    // Target containers exist for every walkthrough step
-    assert.match(html, /id="servicesCard"/);
-    assert.match(html, /id="addServiceBtn"/);
-    assert.match(html, /id="depositCard"/);
-    assert.match(html, /id="stickySaveBar"/);
-
-    // Inline script compiles cleanly with zero syntax errors
     const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
     assert.ok(scriptMatch, 'Expected inline <script> block');
     assert.doesNotThrow(() => new vm.Script(scriptMatch[1]));
   });
 
-  it('AC2 (Barber Variations Mode): renders barber-specific walkthrough copy, group/variation field tooltips, and valid JS', () => {
+  it('AC2 (Universal Grouped Variations Mode): caters to any grouped-service provider without haircut-only wording', () => {
     const html = serviceSetupRouter._test.renderEditorPage({
       tenant: SAMPLE_TENANT,
-      services: SAMPLE_BARBER_SERVICES,
+      services: SAMPLE_GROUPED_SERVICES,
       token: 'abcdef123456',
-      bookingLink: 'https://wa.me/263781439668?text=BOOK%20GLOW',
+      bookingLink: 'https://wa.me/263781439668?text=BOOK%20APEX',
       providerBehavior: 'barber_variations',
+      providerTypeName: 'Auto Detailing',
     });
 
     assert.match(html, /const PROVIDER_BEHAVIOR = "barber_variations"/);
-    assert.match(html, /1\. Organize Your Service Groups/);
+    assert.match(html, /Add Service Groups & Options/);
     assert.match(html, /aria-label="Help: Base Service Name"/);
     assert.match(html, /aria-label="Help: Variation"/);
+    assert.doesNotMatch(html, /English Cut|haircut/i);
 
     const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
     assert.ok(scriptMatch, 'Expected inline <script> block');
     assert.doesNotThrow(() => new vm.Script(scriptMatch[1]));
   });
 
-  it('AC3 (Walkthrough Runtime): auto-launches on first visit, steps through all 5 steps, persists seen state, and replays on demand', () => {
+  it('AC3 (Non-Intrusive Runtime): first visit only shows gentle prompt strip (does not force-open tooltip), opt-in tour runs 4 steps cleanly, and focusing an input dismisses inline tooltips', () => {
     const html = serviceSetupRouter._test.renderEditorPage({
       tenant: SAMPLE_TENANT,
       services: SAMPLE_SERVICES,
       token: 'abcdef123456',
-      bookingLink: 'https://wa.me/263781439668?text=BOOK%20GLOW',
+      bookingLink: 'https://wa.me/263781439668?text=BOOK%20APEX',
       providerBehavior: 'standard',
     });
     const scriptBody = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
-    // Lightweight virtual DOM harness to execute the actual walkthrough JS end-to-end
     const storage = new Map();
     const elements = new Map();
-    const timers = [];
+    const docListeners = new Map();
 
     function makeEl(id, { position = 'static', rect = { top: 100, bottom: 200, left: 20, width: 320, height: 100 } } = {}) {
       const classes = new Set();
@@ -154,17 +146,16 @@ describe('Service Setup Link — Interactive Walkthrough Tooltips & Field Hints 
       return el;
     }
 
-    // Create all DOM nodes referenced by the page script
     [
       'banner', 'countBadge', 'servicesList', 'depositRequired', 'depositFields',
       'depositType', 'depositAmount', 'depositAmountLabel', 'paymentMethod',
       'paymentNumber', 'paymentAccountName', 'depositHoldMinutes', 'depositPolicy',
       'saveBtn', 'servicesCard', 'addServiceBtn', 'depositCard',
-      'inlineTipPopover', 'inlineTipArrow', 'inlineTipText',
-      'tourBackdrop', 'tourTooltip', 'tourArrow', 'tourStepPill',
-      'tourTitle', 'tourBody', 'tourExample', 'tourDots',
-      'tourBackBtn', 'tourNextBtn', 'tourSkipBtn',
+      'tourPromptBar', 'inlineTipPopover', 'inlineTipArrow', 'inlineTipText',
+      'tourTooltip', 'tourStepPill', 'tourTitle', 'tourBody', 'tourDots',
+      'tourBackBtn', 'tourNextBtn',
     ].forEach((id) => makeEl(id));
+
     makeEl('stickySaveBar', {
       position: 'fixed',
       rect: { top: 680, bottom: 740, left: 0, width: 390, height: 60 },
@@ -185,7 +176,7 @@ describe('Service Setup Link — Interactive Walkthrough Tooltips & Field Hints 
       Date,
       JSON,
       encodeURIComponent,
-      setTimeout: (fn) => { timers.push(fn); return timers.length; },
+      setTimeout: (fn) => { fn(); return 1; },
       window: {
         innerWidth: 390,
         innerHeight: 760,
@@ -206,7 +197,10 @@ describe('Service Setup Link — Interactive Walkthrough Tooltips & Field Hints 
           if (sel.startsWith('#')) return elements.get(sel.slice(1)) || null;
           return null;
         },
-        addEventListener: () => {},
+        addEventListener: (evt, fn) => {
+          if (!docListeners.has(evt)) docListeners.set(evt, []);
+          docListeners.get(evt).push(fn);
+        },
       },
       navigator: {},
       fetch: async () => ({ ok: true, json: async () => ({}) }),
@@ -214,50 +208,48 @@ describe('Service Setup Link — Interactive Walkthrough Tooltips & Field Hints 
 
     vm.runInNewContext(scriptBody, sandbox);
 
-    // First visit should schedule auto-launch timer
-    assert.ok(timers.length >= 1, 'Expected auto-launch timer on first visit');
-    timers.shift()();
+    // Non-intrusive on first visit: prompt bar shows, but coach tooltip does NOT force-open
+    assert.equal(elements.get('tourPromptBar').classList.contains('open'), true);
+    assert.equal(elements.get('tourTooltip').classList.contains('open'), false);
 
+    // User opts in via Show tips / Guide -> 4 concise steps
+    sandbox.startWalkthroughTour(0);
+    assert.equal(elements.get('tourPromptBar').classList.contains('open'), false);
     assert.equal(elements.get('tourTooltip').classList.contains('open'), true);
-    assert.equal(elements.get('tourStepPill').textContent, 'Step 1 of 5');
-    assert.equal(elements.get('tourBackBtn').style.display, 'none');
-    assert.equal(elements.get('servicesCard').classList.contains('tour-highlight'), true);
-
-    // Step through Steps 2 -> 5
-    sandbox.nextTourStep();
-    assert.equal(elements.get('tourStepPill').textContent, 'Step 2 of 5');
+    assert.equal(elements.get('tourStepPill').textContent, '1 / 4');
     assert.equal(firstServiceCard.classList.contains('tour-highlight'), true);
-    assert.equal(elements.get('tourBackBtn').style.display, 'inline-block');
 
     sandbox.nextTourStep();
-    assert.equal(elements.get('tourStepPill').textContent, 'Step 3 of 5');
+    assert.equal(elements.get('tourStepPill').textContent, '2 / 4');
     assert.equal(elements.get('addServiceBtn').classList.contains('tour-highlight'), true);
 
     sandbox.nextTourStep();
-    assert.equal(elements.get('tourStepPill').textContent, 'Step 4 of 5');
+    assert.equal(elements.get('tourStepPill').textContent, '3 / 4');
     assert.equal(elements.get('depositCard').classList.contains('tour-highlight'), true);
 
     sandbox.nextTourStep();
-    assert.equal(elements.get('tourStepPill').textContent, 'Step 5 of 5');
+    assert.equal(elements.get('tourStepPill').textContent, '4 / 4');
     assert.equal(elements.get('stickySaveBar').classList.contains('tour-highlight-fixed'), true);
-    assert.match(elements.get('tourNextBtn').textContent, /Got it/);
+    assert.match(elements.get('tourNextBtn').textContent, /Done/);
 
-    // Finishing Step 5 closes tour and stores seen flag in localStorage
+    // Finishing closes cleanly and remembers dismissal
     sandbox.nextTourStep();
     assert.equal(elements.get('tourTooltip').classList.contains('open'), false);
-    assert.equal(storage.get('ontime_setup_tour_v1_seen_standard'), '1');
+    assert.equal(storage.get('ontime_setup_tour_v2_dismissed_standard'), '1');
 
-    // Replaying via Guide button re-opens at Step 1
-    sandbox.startWalkthroughTour(0);
+    // Guide button toggles open and closed effortlessly
+    sandbox.toggleWalkthroughTour();
     assert.equal(elements.get('tourTooltip').classList.contains('open'), true);
-    assert.equal(elements.get('tourStepPill').textContent, 'Step 1 of 5');
+    sandbox.toggleWalkthroughTour();
+    assert.equal(elements.get('tourTooltip').classList.contains('open'), false);
 
-    // Opening an inline field tooltip displays its hint text and marks aria-expanded
+    // Inline ? tooltip opens and auto-closes when user focuses an input field
     const mockTipBtn = makeEl('mockTip');
-    mockTipBtn.setAttribute('data-tip', 'Enter minutes: 60 = 1 hour');
+    mockTipBtn.setAttribute('data-tip', 'Time needed in minutes');
     sandbox.openInlineTip(mockTipBtn);
     assert.equal(elements.get('inlineTipPopover').classList.contains('open'), true);
-    assert.equal(elements.get('inlineTipText').textContent, 'Enter minutes: 60 = 1 hour');
-    assert.equal(mockTipBtn.getAttribute('aria-expanded'), 'true');
+    const focusHandlers = docListeners.get('focusin') || [];
+    focusHandlers.forEach((fn) => fn({ target: { tagName: 'INPUT' } }));
+    assert.equal(elements.get('inlineTipPopover').classList.contains('open'), false);
   });
 });
