@@ -47,9 +47,10 @@ function renderExpiredPage() {
 </html>`;
 }
 
-function renderEditorPage({ tenant, services, token, bookingLink, providerBehavior = 'standard' }) {
+function renderEditorPage({ tenant, services, token, bookingLink, providerBehavior = 'standard', providerTypeName = '' }) {
   const safeProviderBehavior = providerBehavior === 'barber_variations' ? 'barber_variations' : 'standard';
   const isBarberVariations = safeProviderBehavior === 'barber_variations';
+  const safeProviderTypeName = String(providerTypeName || '').trim();
   const initialServices = services.length > 0
     ? services.map((s) => ({
         id: s.id,
@@ -276,64 +277,86 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
     }
     .inline-tip-popover[data-placement="bottom"] .inline-tip-arrow { top: -5px; }
     .inline-tip-popover[data-placement="top"] .inline-tip-arrow { bottom: -5px; }
-    /* Interactive Walkthrough Spotlight & Tooltip */
-    .tour-backdrop {
-      position: fixed;
-      inset: 0;
-      background: rgba(15, 23, 42, 0.56);
-      z-index: 1000;
+    /* Non-Intrusive First-Visit Hint Strip */
+    .tour-prompt-bar {
       display: none;
-      backdrop-filter: blur(1.5px);
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: #065f46;
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      font-size: 13px;
+      line-height: 1.35;
     }
-    .tour-backdrop.open { display: block; }
+    .tour-prompt-bar.open { display: flex; }
+    .tour-prompt-text { flex: 1; min-width: 0; }
+    .tour-prompt-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .tour-prompt-start {
+      background: #008069;
+      color: #fff;
+      border: none;
+      border-radius: 7px;
+      padding: 6px 10px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .tour-prompt-start:hover { background: #006b58; }
+    .tour-prompt-dismiss {
+      background: none;
+      border: none;
+      color: #047857;
+      font-size: 18px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+    .tour-prompt-dismiss:hover { background: rgba(6, 95, 70, 0.1); }
+    /* Non-Blocking Subtle Highlight & Compact Floating Coach Tip */
     .tour-highlight {
-      position: relative !important;
-      z-index: 1002 !important;
-      box-shadow: 0 0 0 4px #00a884, 0 14px 36px rgba(15, 23, 42, 0.35) !important;
+      outline: 2.5px solid #00a884 !important;
+      outline-offset: 2px;
+      box-shadow: 0 0 0 5px rgba(0, 168, 132, 0.16) !important;
       border-radius: 12px;
-      transition: box-shadow 0.2s ease;
+      transition: box-shadow 0.2s ease, outline-color 0.2s ease;
     }
     .tour-highlight-fixed {
-      z-index: 1002 !important;
-      box-shadow: 0 0 0 4px #00a884, 0 -6px 28px rgba(15, 23, 42, 0.35) !important;
+      box-shadow: 0 -2px 0 2px #00a884, 0 -6px 20px rgba(0, 168, 132, 0.2) !important;
     }
     .tour-tooltip {
       position: fixed;
-      z-index: 1010;
-      width: min(340px, calc(100vw - 24px));
+      left: 50%;
+      bottom: 84px;
+      transform: translateX(-50%);
+      z-index: 950;
+      width: min(612px, calc(100vw - 24px));
       background: #fff;
       color: #111b21;
-      border-radius: 14px;
-      padding: 16px;
-      box-shadow: 0 18px 44px rgba(15, 23, 42, 0.32);
-      border: 1px solid #d9efe9;
+      border-radius: 12px;
+      padding: 12px 14px;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18);
+      border: 1.5px solid #a7f3d0;
       display: none;
     }
-    .tour-tooltip.open { display: block; animation: tipFadeIn 0.2s ease-out; }
-    .tour-arrow {
-      position: absolute;
-      width: 12px;
-      height: 12px;
-      background: #fff;
-      border-left: 1px solid #d9efe9;
-      border-top: 1px solid #d9efe9;
-      transform: rotate(45deg);
-    }
-    .tour-tooltip[data-placement="bottom"] .tour-arrow { top: -7px; }
-    .tour-tooltip[data-placement="top"] .tour-arrow {
-      bottom: -7px;
-      border-left: none;
-      border-top: none;
-      border-right: 1px solid #d9efe9;
-      border-bottom: 1px solid #d9efe9;
-    }
-    .tour-tooltip[data-placement="floating"] .tour-arrow { display: none; }
+    .tour-tooltip.open { display: block; animation: tipSlideUp 0.18s ease-out; }
     .tour-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      margin-bottom: 8px;
+      margin-bottom: 5px;
+    }
+    .tour-header-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
     }
     .tour-step-pill {
       display: inline-block;
@@ -341,9 +364,9 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
       color: #008069;
       font-size: 11px;
       font-weight: 700;
-      padding: 3px 9px;
+      padding: 2px 8px;
       border-radius: 999px;
-      letter-spacing: 0.2px;
+      flex-shrink: 0;
     }
     .tour-close-btn {
       background: none;
@@ -354,58 +377,47 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
       cursor: pointer;
       padding: 2px 6px;
       border-radius: 6px;
+      flex-shrink: 0;
     }
     .tour-close-btn:hover { background: #f1f5f9; color: #0f172a; }
     .tour-title {
-      font-size: 15px;
+      font-size: 14px;
       font-weight: 700;
       color: #111b21;
-      margin-bottom: 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .tour-body {
-      font-size: 13.5px;
+      font-size: 13px;
       color: #475569;
-      line-height: 1.5;
+      line-height: 1.45;
       margin-bottom: 10px;
-    }
-    .tour-example {
-      background: #f0fdf9;
-      border-left: 3px solid #00a884;
-      color: #065f46;
-      padding: 8px 10px;
-      border-radius: 6px;
-      font-size: 12.5px;
-      line-height: 1.4;
-      margin-bottom: 12px;
     }
     .tour-footer {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding-top: 8px;
-      border-top: 1px solid #f1f5f9;
     }
     .tour-dots { display: flex; align-items: center; gap: 5px; }
     .tour-dot {
-      width: 7px;
-      height: 7px;
+      width: 6px;
+      height: 6px;
       border-radius: 50%;
       background: #cbd5e1;
       transition: background 0.2s, width 0.2s;
     }
-    .tour-dot.active { background: #008069; width: 18px; border-radius: 999px; }
+    .tour-dot.active { background: #008069; width: 16px; border-radius: 999px; }
     .tour-actions { display: flex; align-items: center; gap: 6px; }
     .tour-btn {
-      border-radius: 8px;
-      padding: 7px 12px;
-      font-size: 13px;
+      border-radius: 7px;
+      padding: 6px 11px;
+      font-size: 12.5px;
       font-weight: 600;
       cursor: pointer;
       border: none;
     }
-    .tour-btn-skip { background: transparent; color: #64748b; padding: 7px 8px; }
-    .tour-btn-skip:hover { color: #1e293b; }
     .tour-btn-back { background: #f1f5f9; color: #334155; }
     .tour-btn-back:hover { background: #e2e8f0; }
     .tour-btn-next { background: #008069; color: #fff; }
@@ -413,6 +425,10 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
     @keyframes tipFadeIn {
       from { opacity: 0; transform: translateY(4px); }
       to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes tipSlideUp {
+      from { opacity: 0; transform: translate(-50%, 8px); }
+      to { opacity: 1; transform: translate(-50%, 0); }
     }
     .field input, .field select, .field textarea {
       width: 100%;
@@ -494,10 +510,10 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
   <div class="topbar">
     <div class="topbar-inner">
       <div class="topbar-text">
-        <h1>💇 ${escapeHtml(tenant.name)} — Salon Setup</h1>
-        <p>${escapeHtml(tenant.location || 'Manage your services and booking deposit rules')}</p>
+        <h1>⚙️ ${escapeHtml(tenant.name)} — Service Setup</h1>
+        <p>${escapeHtml(tenant.location || (safeProviderTypeName ? `${safeProviderTypeName} • Manage your services and booking deposit rules` : 'Manage your services and booking deposit rules'))}</p>
       </div>
-      <button type="button" id="startTourBtn" class="guide-trigger-btn" onclick="startWalkthroughTour(0)" aria-label="Start interactive walkthrough guide">
+      <button type="button" id="startTourBtn" class="guide-trigger-btn" onclick="toggleWalkthroughTour()" aria-label="Toggle quick walkthrough tips">
         <span class="guide-trigger-icon" aria-hidden="true">?</span>
         <span>Guide</span>
       </button>
@@ -505,6 +521,14 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
   </div>
 
   <div class="wrap">
+    <div id="tourPromptBar" class="tour-prompt-bar" role="status" aria-hidden="true">
+      <span class="tour-prompt-text">💡 <b>New here?</b> Take a quick 4-step guide anytime, or tap any <b>?</b> icon for field hints.</span>
+      <div class="tour-prompt-actions">
+        <button type="button" id="promptStartTourBtn" class="tour-prompt-start" onclick="startWalkthroughTour(0)">Show tips</button>
+        <button type="button" id="promptDismissBtn" class="tour-prompt-dismiss" onclick="dismissTourPrompt()" aria-label="Dismiss guide prompt">&times;</button>
+      </div>
+    </div>
+
     <div id="banner" class="banner"></div>
 
     <form id="servicesForm" onsubmit="event.preventDefault(); saveAll();">
@@ -513,7 +537,7 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
           <span>${isBarberVariations ? 'Service Groups & Variations' : 'Your Services'}</span>
           <span id="countBadge" class="badge">0 services</span>
         </div>
-        ${isBarberVariations ? '<p class="subhint">Group services like <b>English Cut</b>, then add each bookable variation (Plain, Dye, Tinted) with its own price and duration. Clients will see each variation as a separate service.</p>' : '<p class="subhint">Add the services clients can book on WhatsApp with their USD price and duration in minutes. Tap any <b>?</b> icon or <b>Guide</b> above for step-by-step help.</p>'}
+        ${isBarberVariations ? '<p class="subhint">Group each main service, then add its bookable variations (e.g. Standard, Express, Premium) with their own price and duration. Clients see each variation as a separate service.</p>' : '<p class="subhint">List the services clients can book on WhatsApp with their USD price and duration in minutes.</p>'}
         <div id="servicesList"></div>
         <button type="button" id="addServiceBtn" class="btn btn-outline" onclick="addRow(true)">${isBarberVariations ? '+ Add Service Group' : '+ Add Another Service'}</button>
       </div>
@@ -611,21 +635,19 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
     <div id="inlineTipText"></div>
   </div>
 
-  <!-- Guided Walkthrough Backdrop & Spotlight Tooltip -->
-  <div id="tourBackdrop" class="tour-backdrop" aria-hidden="true" onclick="closeWalkthroughTour(true)"></div>
-  <div id="tourTooltip" class="tour-tooltip" role="dialog" aria-modal="true" aria-labelledby="tourTitle" aria-describedby="tourBody" aria-hidden="true">
-    <div class="tour-arrow" id="tourArrow"></div>
+  <!-- Compact Non-Blocking Walkthrough Coach Tip -->
+  <div id="tourTooltip" class="tour-tooltip" role="region" aria-label="Quick setup guide" aria-hidden="true">
     <div class="tour-header">
-      <span id="tourStepPill" class="tour-step-pill">Step 1 of 5</span>
-      <button type="button" class="tour-close-btn" onclick="closeWalkthroughTour(true)" aria-label="Close guide">&times;</button>
+      <div class="tour-header-left">
+        <span id="tourStepPill" class="tour-step-pill">1 / 4</span>
+        <div id="tourTitle" class="tour-title"></div>
+      </div>
+      <button type="button" id="tourCloseBtn" class="tour-close-btn" onclick="closeWalkthroughTour(true)" aria-label="Close guide">&times;</button>
     </div>
-    <div id="tourTitle" class="tour-title"></div>
     <div id="tourBody" class="tour-body"></div>
-    <div id="tourExample" class="tour-example" style="display:none;"></div>
     <div class="tour-footer">
       <div id="tourDots" class="tour-dots" aria-hidden="true"></div>
       <div class="tour-actions">
-        <button type="button" id="tourSkipBtn" class="tour-btn tour-btn-skip" onclick="closeWalkthroughTour(true)">Skip</button>
         <button type="button" id="tourBackBtn" class="tour-btn tour-btn-back" onclick="prevTourStep()">Back</button>
         <button type="button" id="tourNextBtn" class="tour-btn tour-btn-next" onclick="nextTourStep()">Next</button>
       </div>
@@ -639,6 +661,7 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
     let items = ${initialServicesJson};
     const depositCfg = ${depositConfigJson};
     const PROVIDER_BEHAVIOR = ${JSON.stringify(safeProviderBehavior)};
+    const PROVIDER_TYPE_NAME = ${JSON.stringify(safeProviderTypeName)};
     const IS_BARBER_VARIATIONS = PROVIDER_BEHAVIOR === 'barber_variations';
     let groups = IS_BARBER_VARIATIONS ? buildGroups(items) : [];
 
@@ -748,11 +771,11 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
           <div class="field">
             <label>
               <span>Base Service Name</span>
-              <button type="button" class="help-tip-btn" data-tip="Enter the main haircut or service category (e.g. English Cut, Fade, or Beard Trim). Add each option below." aria-label="Help: Base Service Name">?</button>
+              <button type="button" class="help-tip-btn" data-tip="The main service category offered by your business. Add each bookable option or tier underneath." aria-label="Help: Base Service Name">?</button>
             </label>
-            <input type="text" id="group-name-\${gi}" placeholder="e.g., English Cut" value="\${escapeAttr(g.name)}" oninput="groups[\${gi}].name = this.value" required />
+            <input type="text" id="group-name-\${gi}" placeholder="e.g., Standard Package" value="\${escapeAttr(g.name)}" oninput="groups[\${gi}].name = this.value" required />
           </div>
-          <p class="subhint" style="margin: 2px 0 10px;">Add each bookable option below — for example Plain, Dye, and Tinted.</p>
+          <p class="subhint" style="margin: 2px 0 10px;">Add each bookable option or variation below with its price and duration.</p>
           <div class="variation-list">
             \${g.variations.map((v, vi) => \`
               <div class="variation-item">
@@ -763,22 +786,22 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
                 <div class="field">
                   <label>
                     <span>Variation / Add-on</span>
-                    <button type="button" class="help-tip-btn" data-tip="Specific option clients choose under this cut (e.g. Plain, Dye, Tinted). Leave blank only if there is just 1 option." aria-label="Help: Variation">?</button>
+                    <button type="button" class="help-tip-btn" data-tip="Specific option clients pick under this service (e.g. Basic, Standard, Premium). Leave blank only if there is 1 option." aria-label="Help: Variation">?</button>
                   </label>
-                  <input type="text" id="var-label-\${gi}-\${vi}" placeholder="e.g., Plain, Dye, Tinted" value="\${escapeAttr(v.label)}" oninput="groups[\${gi}].variations[\${vi}].label = this.value" />
+                  <input type="text" id="var-label-\${gi}-\${vi}" placeholder="e.g., Basic, Standard, Premium" value="\${escapeAttr(v.label)}" oninput="groups[\${gi}].variations[\${vi}].label = this.value" />
                 </div>
                 <div class="row-2">
                   <div class="field">
                     <label>
                       <span>Price (USD $)</span>
-                      <button type="button" class="help-tip-btn" data-tip="Full price in US Dollars — numbers only (no $ sign). Example: 5 or 10.50." aria-label="Help: Price">?</button>
+                      <button type="button" class="help-tip-btn" data-tip="Full price in USD — numbers only, no $ sign (e.g. 10 or 25.50)." aria-label="Help: Price">?</button>
                     </label>
                     <input type="number" step="0.01" min="0" max="10000" placeholder="15" value="\${escapeAttr(v.price)}" oninput="groups[\${gi}].variations[\${vi}].price = this.value" required />
                   </div>
                   <div class="field">
                     <label>
                       <span>Duration (minutes)</span>
-                      <button type="button" class="help-tip-btn" data-tip="Enter time in minutes (not hours) so OnTime blocks the right slot: 30 min = ½ hr, 60 min = 1 hr, 90 min = 1½ hrs." aria-label="Help: Duration">?</button>
+                      <button type="button" class="help-tip-btn" data-tip="Time needed in minutes (not hours) to avoid double-bookings: 30 = ½ hr, 60 = 1 hr, 120 = 2 hrs." aria-label="Help: Duration">?</button>
                     </label>
                     <input type="number" step="5" min="5" max="480" placeholder="60" value="\${escapeAttr(v.duration_minutes)}" oninput="groups[\${gi}].variations[\${vi}].duration_minutes = this.value" required />
                   </div>
@@ -815,22 +838,22 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
           <div class="field">
             <label>
               <span>Service Name</span>
-              <button type="button" class="help-tip-btn" data-tip="Exact name clients will see on WhatsApp when booking (e.g. Knotless Braids, Gel Overlay, Wash &amp; Blowdry)." aria-label="Help: Service Name">?</button>
+              <button type="button" class="help-tip-btn" data-tip="The exact service name clients will see and select when booking with you on WhatsApp." aria-label="Help: Service Name">?</button>
             </label>
-            <input type="text" id="svc-name-\${i}" placeholder="e.g., Knotless Braids" value="\${escapeAttr(s.name)}" oninput="items[\${i}].name = this.value" required />
+            <input type="text" id="svc-name-\${i}" placeholder="e.g., Standard Consultation or Service" value="\${escapeAttr(s.name)}" oninput="items[\${i}].name = this.value" required />
           </div>
           <div class="row-2">
             <div class="field">
               <label>
                 <span>Price (USD $)</span>
-                <button type="button" class="help-tip-btn" data-tip="Full service price in US Dollars — numbers only (no $ sign). Example: 15 or 25.50." aria-label="Help: Price">?</button>
+                <button type="button" class="help-tip-btn" data-tip="Full service price in USD — numbers only, no $ sign (e.g. 15 or 25.50)." aria-label="Help: Price">?</button>
               </label>
               <input type="number" step="0.01" min="0" max="10000" placeholder="15" value="\${escapeAttr(s.price)}" oninput="items[\${i}].price = this.value" required />
             </div>
             <div class="field">
               <label>
                 <span>Duration (minutes)</span>
-                <button type="button" class="help-tip-btn" data-tip="Enter how long this service takes in minutes (not hours) to prevent double-bookings: 30 = ½ hr, 60 = 1 hr, 120 = 2 hrs." aria-label="Help: Duration">?</button>
+                <button type="button" class="help-tip-btn" data-tip="Time needed in minutes (not hours) to avoid double-bookings: 30 = ½ hr, 60 = 1 hr, 120 = 2 hrs." aria-label="Help: Duration">?</button>
               </label>
               <input type="number" step="5" min="5" max="480" placeholder="60" value="\${escapeAttr(s.duration_minutes)}" oninput="items[\${i}].duration_minutes = this.value" required />
             </div>
@@ -1163,96 +1186,71 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
       }
     });
 
-    // --- Interactive Guided Walkthrough Tooltip Tour ---
-    const TOUR_STORAGE_KEY = 'ontime_setup_tour_v1_seen_' + PROVIDER_BEHAVIOR;
+    document.addEventListener('focusin', function(e) {
+      if (activeTipBtn && e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) {
+        closeInlineTip();
+      }
+    });
+
+    // --- Non-Intrusive, Universal 4-Step Walkthrough Coach Tip ---
+    const TOUR_STORAGE_KEY = 'ontime_setup_tour_v2_dismissed_' + PROVIDER_BEHAVIOR;
     const WALKTHROUGH_STEPS = IS_BARBER_VARIATIONS
       ? [
           {
-            selector: '#servicesCard',
-            title: '1. Organize Your Service Groups',
-            body: 'Group your main styles (like English Cut or Fade), then list each variation with its own price and duration. Clients see each variation as a clear bookable option on WhatsApp.',
-            example: 'Example: "English Cut" with Plain ($5), Dye ($8), and Tinted ($10).',
-            preferTop: false,
-          },
-          {
             selector: '#servicesList .group-item',
-            title: '2. Fill In Base Cut, Variations & Time',
-            body: 'Type the Base Service Name, then add each Variation / Add-on, its USD price (numbers only), and duration in minutes (e.g. 30 or 60) so OnTime prevents double-bookings.',
-            example: 'Tip: Tap any "?" badge next to a label anytime for a quick reminder.',
-            preferTop: false,
+            title: 'Add Service Groups & Options',
+            body: 'Enter a Base Service Name, then list each bookable option (e.g. Basic, Standard, Premium) with its USD price (numbers only) and duration in minutes.',
           },
           {
             selector: '#addServiceBtn',
-            title: '3. Add More Cuts or Variations',
-            body: 'Use "+ Add Variation" inside a group for add-ons under the same cut, or tap "+ Add Service Group" here to add another haircut style (up to 100 total services).',
-            example: 'You can safely edit or remove rows before saving.',
-            preferTop: true,
+            title: 'Add or Remove Anytime',
+            body: 'Use "+ Add Variation" inside a group for extra options, or tap here to add another service group (up to 100 total services).',
           },
           {
             selector: '#depositCard',
-            title: '4. Optional Booking Deposits',
-            body: 'Turn "Require Booking Deposit" ON if clients must send a deposit and upload Proof of Payment before you confirm their slot. Leave it OFF for instant free bookings.',
-            example: 'Supports fixed USD amounts (e.g. $5) or a % of the service price (e.g. 50%).',
-            preferTop: false,
+            title: 'Optional Booking Deposits',
+            body: 'Leave OFF for instant bookings, or turn ON to require a deposit and Proof of Payment before confirming appointments.',
           },
           {
             selector: '#stickySaveBar',
-            title: '5. Save & Share Your Booking Link',
-            body: 'Nothing goes live until you tap "Save All Changes". OnTime updates your WhatsApp bot immediately, texts you a summary, and gives you a 1-tap booking link to share.',
-            example: 'You can replay this guide anytime using the "? Guide" button at the top.',
-            preferTop: true,
+            title: 'Save & Share Your Link',
+            body: 'Tap "Save All Changes" when ready — your WhatsApp booking menu updates immediately with a ready-to-share booking link.',
           },
         ]
       : [
           {
-            selector: '#servicesCard',
-            title: '1. Set Up Your Service Menu',
-            body: 'Everything you add here appears directly in your WhatsApp booking menu when clients book with you. Start with your top services — you can edit or add more anytime.',
-            example: 'You can add up to 100 services with custom prices and times.',
-            preferTop: false,
-          },
-          {
             selector: '#servicesList .service-item',
-            title: '2. Enter Name, Price & Minutes',
-            body: 'Give each service a clear name, enter the price in USD (numbers only, no $ symbol), and set duration in minutes (not hours) so OnTime calculates open slots accurately.',
-            example: 'Example: "Knotless Braids" • Price: 25 • Duration: 120 (2 hours).',
-            preferTop: false,
+            title: 'Enter Service, Price & Minutes',
+            body: 'Type the exact service name clients will book, its USD price (numbers only), and duration in minutes (e.g. 30, 60, or 120) so OnTime schedules slots accurately.',
           },
           {
             selector: '#addServiceBtn',
-            title: '3. Add All Your Services at Once',
-            body: 'Tap "+ Add Another Service" to add more rows, or tap "Remove" on a row to delete it. Tap any "?" badge next to a field for quick inline help.',
-            example: 'Adding your full price list lets clients self-book 24/7 without back-and-forth messages.',
-            preferTop: true,
+            title: 'Add All Your Services',
+            body: 'Tap here to add more services (up to 100), or tap Remove on any row. Tap any "?" badge for quick field hints anytime.',
           },
           {
             selector: '#depositCard',
-            title: '4. Optional Booking Deposits (POP)',
-            body: 'Turn "Require Booking Deposit" ON if you want clients to pay a deposit (EcoCash/InnBucks) and send Proof of Payment before their slot is confirmed. Keep it OFF for instant bookings.',
-            example: 'Set either a fixed USD deposit (e.g. $5) or a percentage (e.g. 50%).',
-            preferTop: false,
+            title: 'Optional Booking Deposits',
+            body: 'Leave OFF for instant bookings, or turn ON to ask clients for a deposit (fixed USD or %) and Proof of Payment before confirming.',
           },
           {
             selector: '#stickySaveBar',
-            title: '5. Save Changes & Share Link',
-            body: 'Tap "Save All Changes" when finished! Your WhatsApp menu updates immediately and you will get a ready-to-share booking link for WhatsApp Status or social media.',
-            example: 'Need a refresher later? Tap the "? Guide" button in the top bar anytime.',
-            preferTop: true,
+            title: 'Save & Share Your Link',
+            body: 'Tap "Save All Changes" when finished — your WhatsApp booking menu updates immediately with a link you can share with clients.',
           },
         ];
 
     let tourActive = false;
     let tourStepIndex = 0;
     let highlightedTarget = null;
-    let highlightedWasFixed = false;
 
-    function markTourSeen() {
+    function markTourDismissed() {
       try {
         window.localStorage.setItem(TOUR_STORAGE_KEY, '1');
       } catch (_) {}
     }
 
-    function hasSeenTour() {
+    function isTourDismissed() {
       try {
         return window.localStorage.getItem(TOUR_STORAGE_KEY) === '1';
       } catch (_) {
@@ -1260,22 +1258,31 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
       }
     }
 
+    function hideTourPrompt() {
+      const promptBar = document.getElementById('tourPromptBar');
+      if (promptBar) {
+        promptBar.classList.remove('open');
+        promptBar.setAttribute('aria-hidden', 'true');
+      }
+    }
+
+    function dismissTourPrompt() {
+      hideTourPrompt();
+      markTourDismissed();
+    }
+
     function clearTourHighlight() {
       if (highlightedTarget) {
         highlightedTarget.classList.remove('tour-highlight');
         highlightedTarget.classList.remove('tour-highlight-fixed');
         highlightedTarget = null;
-        highlightedWasFixed = false;
       }
     }
 
-    function repositionActiveTourTooltip() {
-      if (!tourActive || !highlightedTarget) return;
-      const step = WALKTHROUGH_STEPS[tourStepIndex];
-      const tooltipEl = document.getElementById('tourTooltip');
-      const arrowEl = document.getElementById('tourArrow');
-      if (!tooltipEl || !step) return;
-      positionPopoverRelativeTo(tooltipEl, arrowEl, highlightedTarget.getBoundingClientRect(), !!step.preferTop);
+    function isElementMostlyVisible(rect) {
+      const topBound = 70;
+      const bottomBound = window.innerHeight - 170;
+      return rect.top >= topBound && rect.top <= bottomBound;
     }
 
     function renderTourStep(idx) {
@@ -1285,6 +1292,7 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
       }
 
       closeInlineTip();
+      hideTourPrompt();
       clearTourHighlight();
 
       tourStepIndex = idx;
@@ -1296,61 +1304,51 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
       }
 
       const computedPos = window.getComputedStyle(target).position;
-      highlightedWasFixed = computedPos === 'fixed';
+      const isFixed = computedPos === 'fixed';
       highlightedTarget = target;
-      target.classList.add(highlightedWasFixed ? 'tour-highlight-fixed' : 'tour-highlight');
+      target.classList.add(isFixed ? 'tour-highlight-fixed' : 'tour-highlight');
 
-      if (!highlightedWasFixed) {
+      if (!isFixed) {
         const rect = target.getBoundingClientRect();
-        if (rect.height > window.innerHeight * 0.55 && typeof window.scrollTo === 'function') {
-          window.scrollTo({
-            top: Math.max(0, rect.top + window.scrollY - 84),
-            behavior: 'smooth',
-          });
-        } else if (typeof target.scrollIntoView === 'function') {
-          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (!isElementMostlyVisible(rect) && typeof target.scrollIntoView === 'function') {
+          target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
       }
 
-      const backdrop = document.getElementById('tourBackdrop');
       const tooltipEl = document.getElementById('tourTooltip');
       const pillEl = document.getElementById('tourStepPill');
       const titleEl = document.getElementById('tourTitle');
       const bodyEl = document.getElementById('tourBody');
-      const exampleEl = document.getElementById('tourExample');
       const dotsEl = document.getElementById('tourDots');
       const backBtn = document.getElementById('tourBackBtn');
       const nextBtn = document.getElementById('tourNextBtn');
 
-      pillEl.textContent = 'Step ' + (idx + 1) + ' of ' + WALKTHROUGH_STEPS.length;
+      pillEl.textContent = (idx + 1) + ' / ' + WALKTHROUGH_STEPS.length;
       titleEl.textContent = step.title;
       bodyEl.textContent = step.body;
-      if (step.example) {
-        exampleEl.textContent = step.example;
-        exampleEl.style.display = 'block';
-      } else {
-        exampleEl.style.display = 'none';
-      }
 
       dotsEl.innerHTML = WALKTHROUGH_STEPS.map(function(_, i) {
         return '<span class="tour-dot' + (i === idx ? ' active' : '') + '"></span>';
       }).join('');
 
       backBtn.style.display = idx === 0 ? 'none' : 'inline-block';
-      nextBtn.textContent = idx === WALKTHROUGH_STEPS.length - 1 ? 'Got it ✓' : 'Next →';
+      nextBtn.textContent = idx === WALKTHROUGH_STEPS.length - 1 ? 'Done ✓' : 'Next →';
 
-      backdrop.classList.add('open');
-      backdrop.setAttribute('aria-hidden', 'false');
       tooltipEl.classList.add('open');
       tooltipEl.setAttribute('aria-hidden', 'false');
-
-      repositionActiveTourTooltip();
-      setTimeout(repositionActiveTourTooltip, 280);
     }
 
     function startWalkthroughTour(startIdx) {
       tourActive = true;
       renderTourStep(typeof startIdx === 'number' ? startIdx : 0);
+    }
+
+    function toggleWalkthroughTour() {
+      if (tourActive) {
+        closeWalkthroughTour(true);
+      } else {
+        startWalkthroughTour(0);
+      }
     }
 
     function nextTourStep() {
@@ -1370,21 +1368,18 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
     function closeWalkthroughTour(remember) {
       tourActive = false;
       clearTourHighlight();
-      const backdrop = document.getElementById('tourBackdrop');
       const tooltipEl = document.getElementById('tourTooltip');
-      if (backdrop) {
-        backdrop.classList.remove('open');
-        backdrop.setAttribute('aria-hidden', 'true');
-      }
       if (tooltipEl) {
         tooltipEl.classList.remove('open');
         tooltipEl.setAttribute('aria-hidden', 'true');
       }
-      if (remember) markTourSeen();
+      if (remember) {
+        hideTourPrompt();
+        markTourDismissed();
+      }
     }
 
     window.addEventListener('resize', function() {
-      if (tourActive) repositionActiveTourTooltip();
       if (activeTipBtn) {
         const pop = document.getElementById('inlineTipPopover');
         const arrow = document.getElementById('inlineTipArrow');
@@ -1393,7 +1388,6 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
     });
 
     window.addEventListener('scroll', function() {
-      if (tourActive) repositionActiveTourTooltip();
       if (activeTipBtn) closeInlineTip();
     }, { passive: true });
 
@@ -1411,13 +1405,21 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
     initDepositForm();
     renderList(false);
 
-    // Auto-launch walkthrough on first visit (or when ?tour=1 is passed in URL)
-    (function autoLaunchTourIfFirstVisit() {
+    // Non-intrusive first-visit prompt strip (never blocks form; ?tour=1 opens guide directly)
+    (function initWalkthroughPrompt() {
       const forceTour = typeof window !== 'undefined' &&
         window.location &&
         /[?&]tour=1(&|$)/.test(window.location.search || '');
-      if (forceTour || !hasSeenTour()) {
-        setTimeout(function() { startWalkthroughTour(0); }, 350);
+      if (forceTour) {
+        startWalkthroughTour(0);
+        return;
+      }
+      if (!isTourDismissed()) {
+        const promptBar = document.getElementById('tourPromptBar');
+        if (promptBar) {
+          promptBar.classList.add('open');
+          promptBar.setAttribute('aria-hidden', 'false');
+        }
       }
     })();
   </script>
@@ -1470,6 +1472,7 @@ router.get('/:token', requireValidSetupToken, async (req, res) => {
         token: req.params.token,
         bookingLink,
         providerBehavior: providerType?.behavior || 'standard',
+        providerTypeName: providerType?.name || '',
       })
     );
   } catch (err) {
