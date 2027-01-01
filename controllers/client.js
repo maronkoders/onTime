@@ -573,10 +573,11 @@ async function handleConfirmation(phone, body, session) {
       let subscriptionReminder = '';
 
       if (subInfo.hasActiveSubscription) {
+        const dayLabel = subInfo.daysRemaining === 1 ? 'day' : 'days';
         if (subInfo.isExpiringSoon) {
-          subscriptionReminder = `\n\n⏰ *Subscription Alert*: ${subInfo.daysRemaining} days remaining. Renew soon!`;
+          subscriptionReminder = `\n\n⏰ *Subscription Alert*: ${subInfo.daysRemaining} ${dayLabel} remaining. Renew soon!`;
         } else {
-          subscriptionReminder = `\n\n📅 ${subInfo.daysRemaining} days left on your ${subInfo.status} subscription.`;
+          subscriptionReminder = `\n\n📅 ${subInfo.daysRemaining} ${dayLabel} left on your ${subInfo.status} subscription.`;
         }
       }
 

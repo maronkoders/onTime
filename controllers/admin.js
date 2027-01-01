@@ -107,7 +107,7 @@ async function handleAdminMessage(phone, body, session, tenant) {
       message += `Your salon account has been deactivated.\n\n` +
         `Please contact support to reactivate your account.`;
     } else if (subscriptionStatus.trialEnded) {
-      const trialEndDate = new Date(tenant.trial_ends_at).toLocaleDateString();
+      const trialEndDate = new Date(tenant.trial_ends_at).toLocaleDateString('en-US', { timeZone: 'Africa/Harare' });
       message += `Your *free trial* ended on ${trialEndDate}.\n\n` +
         `💡 *Don't lose your clients!*\n` +
         `Your booking link is no longer accepting appointments. Reactivate now to keep your salon running 24/7.\n\n` +
@@ -122,7 +122,7 @@ async function handleAdminMessage(phone, body, session, tenant) {
         `   Example: *ABC salon PAID 10 innbucks*\n\n` +
         `Your account will be activated within 30 minutes! 🚀`;
     } else if (subscriptionStatus.subscriptionEnded) {
-      const subEndDate = new Date(tenant.subscription_ends_at).toLocaleDateString();
+      const subEndDate = new Date(tenant.subscription_ends_at).toLocaleDateString('en-US', { timeZone: 'Africa/Harare' });
       message += `Your subscription expired on ${subEndDate}.\n\n` +
         `💡 *Your clients are waiting!*\n` +
         `Reactivate now to restore your booking system.\n\n` +
@@ -713,6 +713,10 @@ async function completeSalonRegistration(phone, session, servicesToCreate, { fin
       return sendShareableBookingCard(phone, existingTenant, existingLink);
     }
 
+    const trialPeriodDays = await systemSettingsModel.getTrialPeriodDays();
+    const trialStartDate = new Date();
+    const trialExpiryDate = new Date(trialStartDate.getTime() + trialPeriodDays * 24 * 60 * 60 * 1000);
+
     const tenant = await tenantModel.create({
       name: ctx.salon_name,
       location: ctx.location,
@@ -722,6 +726,7 @@ async function completeSalonRegistration(phone, session, servicesToCreate, { fin
       serviceProviderTypeId: ctx.service_provider_type_id || null,
       latitude: Number.isFinite(ctx.latitude) ? ctx.latitude : null,
       longitude: Number.isFinite(ctx.longitude) ? ctx.longitude : null,
+      trialEndsAt: trialExpiryDate,
     });
 
     for (const s of servicesToCreate) {
@@ -733,14 +738,10 @@ async function completeSalonRegistration(phone, session, servicesToCreate, { fin
       });
     }
 
-    const trialPeriodDays = await systemSettingsModel.getTrialPeriodDays();
-    const trialExpiryDate = new Date();
-    trialExpiryDate.setDate(trialExpiryDate.getDate() + trialPeriodDays);
-
     await subscriptionModel.create({
       tenantId: tenant.id,
-      startDate: new Date(),
-      expiryDate: trialExpiryDate,
+      startDate: trialStartDate,
+      expiryDate: tenant.trial_ends_at || trialExpiryDate,
       subscriptionStatus: 'trial',
     });
 
@@ -772,7 +773,7 @@ async function completeSalonRegistration(phone, session, servicesToCreate, { fin
       `👔 You are now the verified owner of *${tenant.name}*!\n\n` +
       `🎁 *FREE TRIAL PERIOD* 🎁\n` +
       `You have *${trialPeriodDays} days* to try all features for FREE!\n` +
-      `Your trial expires on: *${trialExpiryDate.toLocaleDateString()}*\n\n` +
+      `Your trial expires on: *${trialExpiryDate.toLocaleDateString('en-US', { timeZone: 'Africa/Harare' })}*\n\n` +
       `📍 Location: ${tenant.location}\n` +
       `${gpsLine}` +
       `${serviceSummary}\n\n` +

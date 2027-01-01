@@ -189,6 +189,10 @@ async function main() {
     return;
   }
 
+  // Compute trial period up front so tenants.trial_ends_at and subscriptions.expiry_date stay synced
+  const trialStart = new Date();
+  const trialExpiry = new Date(trialStart.getTime() + trialDays * 24 * 60 * 60 * 1000);
+
   // Create tenant
   const tenant = await tenantModel.create({
     name,
@@ -196,6 +200,7 @@ async function main() {
     ownerPhone,
     bookingCode,
     workingHours,
+    trialEndsAt: trialExpiry,
   });
 
   // Create services
@@ -211,12 +216,10 @@ async function main() {
   }
 
   // Create trial subscription
-  const trialExpiry = new Date();
-  trialExpiry.setDate(trialExpiry.getDate() + trialDays);
   await subscriptionModel.create({
     tenantId: tenant.id,
-    startDate: new Date(),
-    expiryDate: trialExpiry,
+    startDate: trialStart,
+    expiryDate: tenant.trial_ends_at || trialExpiry,
     subscriptionStatus: 'trial',
   });
 
