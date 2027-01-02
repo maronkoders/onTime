@@ -22,7 +22,7 @@ Automates solo-founder lead discovery, contact parsing, personalized WhatsApp We
 1. **Draft in Client Chat — Never Auto-Send:** When messaging or replying on `https://web.whatsapp.com`, always open the client's chat and pre-fill the drafted message inside the WhatsApp message input box **without clicking Send or pressing Enter**. Pause and tell the user the draft is ready in the chat to review and send.
 2. **Never Bypass Logins or CAPTCHAs:** If TikTok, Instagram, Facebook, Google Maps, or WhatsApp Web shows a login screen, QR code, or CAPTCHA/human verification, pause immediately and ask the user to complete it in the visible browser window.
 3. **Protect the Live Bot SIM:** Confirm the logged-in WhatsApp Web account is the user's outreach SIM—never `BOT_PHONE_NUMBER` (`+263786546723` in `.env`). Respect the daily cap of **15–20 new cold leads/day**.
-4. **Never Register Clients From the Founder's Phone:** Sending `register` to the OnTime Bot from the founder's WhatsApp binds `owner_phone` to the founder. Always provision interested salons under the **client's real `+263` phone** using [onboard-salon.js](./scripts/onboard-salon.js) (or send the client a self-serve `wa.me/<BOT>?text=register` link to tap from their own phone).
+4. **Never Register Clients From the Founder's Phone:** Sending `register` to the OnTime Bot from the founder's WhatsApp binds `owner_phone` to the founder. Always provision interested salons under the **client's real `+263` phone** using [onboard-salon.js](./scripts/onboard-salon.js) (or send the client the self-serve CTA registration link `https://wa.me/<BOT>?text=To%20get%20started%2C%20send%20this%20message%20to%20register%20your%20business%20on%20OnTime%20-%20REGISTER` to tap & send from their own phone).
 
 ---
 
@@ -116,7 +116,7 @@ Once a prospect agrees to try OnTime and provides their salon name, Harare locat
 5. **Draft the Handoff Message in WhatsApp Web:**
    - Open the script's `wa_web_draft_url` in the client's WhatsApp Web chat box (do NOT auto-send).
    - The draft delivers:
-     - Their live **Client Booking Link** (`https://wa.me/263786546723?text=book%20<CODE>`) ready to paste into their TikTok/Instagram bio
+     - Their live **Client Booking Link** (`https://wa.me/263786546723?text=To%20get%20started%2C%20send%20this%20message%20to%20start%20booking%20-%20BOOK%20<CODE>`) ready to paste into their TikTok/Instagram bio
      - Their one-tap **OnTime WhatsApp Bot Owner Link** (`https://wa.me/263786546723?text=help`) so when they tap it from *their own* phone, the OnTime Bot immediately welcomes them as the verified salon owner with full `1`–`11` menu access.
 6. **Verify Onboarding:**
    - Confirm the new salon appears in the Super Admin dashboard (`/admin/salons`) and `leads-cli.js stats` reflects the conversion.

@@ -18,6 +18,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.8.0] - 2027-01-02
+
+### Added
+- **Super Admin Toast Notifications & Email OTP Login (Trello `jfe8l3rP`)**: Added non-destructive migration `sql/migration_super_admin_email_auth.sql`, email-based OTP login with zero-lockout fallback (`services/email.js`, `models/superAdmin.js`, `routes/superAdmin.js`), and flash toast notifications across Super Admin actions (`tests/adminToastsAndEmailAuth.test.js`).
+- **Universal Non-Intrusive Service Setup Walkthrough & Field Tooltips (Trello `GUVrfKkd`)**: Added opt-in 4-step walkthrough coach tips, first-visit prompt strip, and contextual `?` field tooltips across both standard and grouped-variation modes on `/s/<token>` (`routes/serviceSetup.js`, `tests/serviceSetupWalkthrough.test.js`).
+- **Self-Explanatory CTA WhatsApp Booking & Registration Links**: Updated `generateBookingLink()` and added `generateRegisterLink()`, `encodeWhatsAppText()`, `extractBookingCode()`, and `isRegisterCommand()` in `utils/helpers.js` so `wa.me` links pre-fill clear call-to-action messages (`To get started, send this message to start booking - BOOK <CODE>` and `To get started, send this message to register your business on OnTime - REGISTER`) while preserving full backward compatibility with legacy `book <CODE>` and `register` commands.
+
+### Changed
+- **Richer Context for Business Owners, Clients & Newcomers**: Upgraded the newcomer welcome note, 4-step owner registration kickoff, 3-step forwardable client booking card (`7` / `LINK` and `/s/<token>` share button), booking start steps (`name → service → date → time`), and invalid-code hints (`controllers/webhook.js`, `controllers/admin.js`, `controllers/client.js`, `routes/serviceSetup.js`).
+
+### Fixed
+- **Subscription & Trial Expiration Reminder Sync (Trello `LuuGvZcn`)**: Synchronized `tenants.trial_ends_at` / `subscription_ends_at` with `subscriptions.expiry_date` on trial extensions and activations, added stale-row reconciliation, and prevented false expiry reminders (`models/tenant.js`, `models/subscription.js`, `services/subscriptionReminder.js`, `tests/subscriptionReminder.test.js`).
+
+---
+
 ## [1.7.1] - 2026-12-28
 
 ### Fixed

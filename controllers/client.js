@@ -8,7 +8,16 @@ const sessionService = require('../services/session');
 const scheduler = require('../services/scheduler');
 const { sendMessage, sendImage, sendDocument } = require('../services/whatsapp');
 const { trackPendingPaymentHold } = require('../services/notifications');
-const { formatCurrency, formatEmojiNumber, formatInvalidOptionMessage, formatSalonName, formatServiceTable, generateBookingLink } = require('../utils/helpers');
+const {
+  formatCurrency,
+  formatEmojiNumber,
+  formatInvalidOptionMessage,
+  formatSalonName,
+  formatServiceTable,
+  generateBookingLink,
+  extractBookingCode,
+  buildWelcomeMessage,
+} = require('../utils/helpers');
 const {
   isValidDate,
   isDateInPast,
@@ -34,7 +43,8 @@ async function handleClientMessage(phone, body, session) {
     return sendMessage(
       phone,
       `📖 *OnTime Client Help*\n\n` +
-      `📅 *BOOK <CODE>* — Start a booking (e.g. *BOOK 7K9P*)\n` +
+      `👉 *Have a booking link?* Tap the link from your salon, hairdresser, or barber and *just press Send* without erasing the pre-filled message.\n` +
+      `📅 *BOOK <CODE>* — Or manually type their 4-character booking ID (e.g. *BOOK 7K9P*)\n` +
       `📋 *My appointment* — View your upcoming bookings\n` +
       `🔄 *Reschedule* — Change an upcoming booking\n` +
       `❌ *Cancel <id>* — Cancel a booking` +
@@ -73,24 +83,18 @@ async function handleClientMessage(phone, body, session) {
     return handleClientState(phone, body, session);
   }
 
-  // If no session and no recognized command, send a welcome message
-  return sendMessage(
-    phone,
-    `👋 Welcome to *OnTime* — your salon booking assistant!\n\n` +
-    `*For Clients:*\n` +
-    `📅 *Book <CODE>* — Ask your salon, hairdresser, or barber for their booking link or 4-character booking ID, then send e.g. *BOOK 7K9P*\n` +
-    `📋 *My appointment* — View your upcoming bookings\n` +
-    `❌ *Cancel <id>* — Cancel a booking\n\n` +
-    `*For Salon Owners:*\n` +
-    `Type *REGISTER* to set up your salon — you'll add your name, location, working hours, and services in just a few steps.\n\n` +
-    `Get started now!`
-  );
+  // If no session and no recognized command, send a context-rich welcome message
+  return sendMessage(phone, buildWelcomeMessage(process.env.BOT_PHONE_NUMBER));
 }
 
 async function startBooking(phone, bookingCode) {
   const tenant = await tenantModel.findByBookingCode(bookingCode);
   if (!tenant) {
-    return sendMessage(phone, `❌ Sorry, no salon found with code "${bookingCode}". Please check the link and try again.`);
+    return sendMessage(
+      phone,
+      `❌ Sorry, no salon found with code "${bookingCode}".\n\n` +
+      `💡 *Tip:* Tap the booking link from your salon, hairdresser, or barber again and *press Send without editing the pre-filled message*, or double-check their 4-character booking ID (e.g. *BOOK 7K9P*).`
+    );
   }
 
   // Check if salon subscription is active
@@ -233,17 +237,27 @@ async function startBooking(phone, bookingCode) {
 
   return sendMessage(
     phone,
-    `Welcome to *${formatSalonName(tenant.name)}*! 💇\n📍 ${tenant.location || 'Location not set'}\n\nLet's book your appointment. What is your *name*?`
+    `Welcome to *${formatSalonName(tenant.name)}*! 💇\n` +
+    `📍 ${tenant.location || 'Location not set'}\n\n` +
+    `Let's book your appointment in a few quick steps (name → service → date → time).\n` +
+    `_(Type *BACK* anytime to edit a previous answer, or *CANCEL* to stop.)_\n\n` +
+    `👉 What is your *name*?`
   );
 }
 
 async function handleClientState(phone, body, session) {
   const state = session.state;
-  const lowerBody = body.trim().toLowerCase();
+  const lowerBody = (body || '').trim().toLowerCase().replace(/[.!?,]+$/g, '').trim();
 
   // Handle 'back' command to go to previous step
   if (lowerBody === 'back') {
     return handleGoBack(phone, session);
+  }
+
+  // Handle 'cancel' command to exit booking flow cleanly
+  if (lowerBody === 'cancel') {
+    await sessionService.clearSession(phone);
+    return sendMessage(phone, '❌ Booking cancelled. You can tap the booking link anytime to start again.');
   }
 
   switch (state) {
@@ -573,10 +587,11 @@ async function handleConfirmation(phone, body, session) {
       let subscriptionReminder = '';
 
       if (subInfo.hasActiveSubscription) {
+        const dayLabel = subInfo.daysRemaining === 1 ? 'day' : 'days';
         if (subInfo.isExpiringSoon) {
-          subscriptionReminder = `\n\n⏰ *Subscription Alert*: ${subInfo.daysRemaining} days remaining. Renew soon!`;
+          subscriptionReminder = `\n\n⏰ *Subscription Alert*: ${subInfo.daysRemaining} ${dayLabel} remaining. Renew soon!`;
         } else {
-          subscriptionReminder = `\n\n📅 ${subInfo.daysRemaining} days left on your ${subInfo.status} subscription.`;
+          subscriptionReminder = `\n\n📅 ${subInfo.daysRemaining} ${dayLabel} left on your ${subInfo.status} subscription.`;
         }
       }
 
@@ -1012,12 +1027,10 @@ async function handleReturningClientMenu(phone, body, session) {
     );
   }
 
-  // Handle booking code input
-  if (input.toLowerCase().startsWith('book ')) {
-    const code = body.substring(5).trim();
-    if (code) {
-      return startBooking(phone, code);
-    }
+  // Handle booking code input (legacy "BOOK <CODE>" or new CTA pre-filled message)
+  const extractedCode = extractBookingCode(body);
+  if (extractedCode) {
+    return startBooking(phone, extractedCode);
   }
 
   const num = parseInt(input, 10);

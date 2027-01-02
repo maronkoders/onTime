@@ -358,7 +358,7 @@ describe('OnTime WhatsApp Message Handler — Pass/Fail Acceptance Tests', () =>
   // Card: https://trello.com/c/5g5utPX5
   // Acceptance Criteria:
   //   1. Admin HELP menu omits the confusing "*Examples:*" section.
-  //   2. Admin HELP menu includes a clean, shareable https://wa.me/<bot>?text=book%20<CODE> link.
+  //   2. Admin HELP menu includes a clean, shareable wa.me booking CTA link containing BOOK <CODE>.
   it('AC7 (Clean Help Menu Card): admin HELP menu removes examples and includes shareable wa.me booking link', async () => {
     await routeMessage(MOCK_TENANT.owner_phone, 'help');
 
@@ -367,7 +367,7 @@ describe('OnTime WhatsApp Message Handler — Pass/Fail Acceptance Tests', () =>
     assert.doesNotMatch(reply, /\*Examples:\*/);
     assert.doesNotMatch(reply, /APPROVE 42/);
     assert.match(reply, /Shareable Booking Link/i);
-    assert.match(reply, /https:\/\/wa\.me\/\d+\?text=book%207K9P/);
+    assert.match(reply, /https:\/\/wa\.me\/\d+\?text=To%20get%20started%2C%20send%20this%20message%20to%20start%20booking%20-%20BOOK%207K9P/);
   });
 
   // Card: https://trello.com/c/t7yCuMHy
@@ -507,5 +507,112 @@ describe('OnTime WhatsApp Message Handler — Pass/Fail Acceptance Tests', () =>
     await routeMessage(clientPhone, 'reschedule');
     assert.match(sentMessages.at(-1).text, /Reschedule Limit Reached/);
     assert.match(sentMessages.at(-1).text, /Rescheduling is currently disabled/i);
+  });
+
+  it('AC13a (CTA Booking & Register Links): generateBookingLink and generateRegisterLink produce self-explanatory RFC 3986 encoded wa.me URLs without embedding business name', () => {
+    const {
+      generateBookingLink,
+      generateRegisterLink,
+      buildBookingPrefillText,
+      buildRegisterPrefillText,
+      encodeWhatsAppText,
+    } = require('../utils/helpers');
+
+    const bookingLink = generateBookingLink('+263781439668', '7k9p');
+    assert.equal(
+      bookingLink,
+      'https://wa.me/263781439668?text=To%20get%20started%2C%20send%20this%20message%20to%20start%20booking%20-%20BOOK%207K9P'
+    );
+    assert.equal(decodeURIComponent(bookingLink.split('?text=')[1]), buildBookingPrefillText('7K9P'));
+
+    // RFC 3986 helper percent-encodes !'()* so WhatsApp never breaks clickable URLs
+    assert.doesNotMatch(encodeWhatsAppText("Dreyssah's (Harare)!*"), /[!'()*]/);
+
+    const regLink = generateRegisterLink('+263781439668');
+    assert.equal(
+      regLink,
+      'https://wa.me/263781439668?text=To%20get%20started%2C%20send%20this%20message%20to%20register%20your%20business%20on%20OnTime%20-%20REGISTER'
+    );
+    assert.equal(decodeURIComponent(regLink.split('?text=')[1]), buildRegisterPrefillText());
+  });
+
+  it('AC13b (CTA Booking Parsing & False-Positive Safety): handles new CTA link text, user variations, legacy book <CODE>, and ignores plain English prose', async () => {
+    const { generateBookingLink, extractBookingCode } = require('../utils/helpers');
+
+    // 1. Exact decoded CTA link text triggers booking flow with clear onboarding steps
+    const ctaLink = generateBookingLink('+263781439668', '7K9P');
+    const prefilledMsg = decodeURIComponent(ctaLink.split('?text=')[1]);
+    const clientA = '+263779001001';
+    await routeMessage(clientA, prefilledMsg);
+    assert.equal(sessions.get(clientA)?.state, 'awaiting_name');
+    assert.match(sentMessages.at(-1).text, /Welcome to \*Glow Studio Harare\*/);
+    assert.match(sentMessages.at(-1).text, /name → service → date → time/i);
+
+    // Client can type CANCEL cleanly during awaiting_name
+    await routeMessage(clientA, 'cancel.');
+    assert.equal(sessions.has(clientA), false);
+    assert.match(sentMessages.at(-1).text, /Booking cancelled/i);
+
+    // 2. Natural CTA phrasing (e.g. user slightly edits pre-filled message)
+    const clientB = '+263779001002';
+    await routeMessage(clientB, 'To get started text this message book 7K9P to start booking');
+    assert.equal(sessions.get(clientB)?.state, 'awaiting_name');
+
+    // 3. Legacy short command with trailing punctuation still works
+    const clientC = '+263779001003';
+    await routeMessage(clientC, 'BOOK 7K9P.');
+    assert.equal(sessions.get(clientC)?.state, 'awaiting_name');
+
+    // 4. Plain English prose from a customer who erased the default text does NOT trigger false "no salon found" error
+    assert.equal(extractBookingCode('Hi I want to book braids'), null);
+    assert.equal(extractBookingCode('Can I book an appointment tomorrow?'), null);
+    assert.equal(extractBookingCode('book now'), null);
+
+    const confusedClient = '+263779001004';
+    await routeMessage(confusedClient, 'Hi I want to book braids');
+    assert.equal(sessions.has(confusedClient), false);
+    assert.doesNotMatch(sentMessages.at(-1).text, /no salon found/i);
+    assert.match(sentMessages.at(-1).text, /press Send without erasing the pre-filled message/i);
+    assert.match(sentMessages.at(-1).text, /https:\/\/wa\.me\/\d+\?text=To%20get%20started%2C%20send%20this%20message%20to%20register/);
+  });
+
+  it('AC13c (CTA Register Parsing & Owner Context): CTA register link and natural intent start registration with 4-step context, and salon names starting with "Book " do not hijack registration', async () => {
+    const { generateRegisterLink } = require('../utils/helpers');
+
+    // 1. New business owner sends exact decoded CTA register link text
+    const regLink = generateRegisterLink('+263781439668');
+    const regPrefill = decodeURIComponent(regLink.split('?text=')[1]);
+    const ownerA = '+263779001010';
+    await routeMessage(ownerA, regPrefill);
+    assert.equal(sessions.get(ownerA)?.state, 'awaiting_salon_name');
+    assert.match(sentMessages.at(-1).text, /4 quick steps/i);
+    assert.match(sentMessages.at(-1).text, /client booking link/i);
+    assert.match(sentMessages.at(-1).text, /What is your \*salon name\*\?/i);
+
+    // Salon name starting with "Book " must NOT hijack registration into client booking
+    await routeMessage(ownerA, 'Book Haven');
+    assert.equal(sessions.get(ownerA)?.state, 'awaiting_location');
+    assert.equal(sessions.get(ownerA)?.context?.salon_name, 'Book Haven');
+
+    // 2. Newcomer using natural register phrasing
+    const ownerB = '+263779001011';
+    await routeMessage(ownerB, 'Hi, I want to register my salon');
+    assert.equal(sessions.get(ownerB)?.state, 'awaiting_salon_name');
+
+    // 3. Already-registered owner tapping the CTA register link gets their existing salon & updated CTA booking link
+    sentMessages.length = 0;
+    await routeMessage(MOCK_TENANT.owner_phone, regPrefill);
+    assert.equal(sentMessages.length, 1);
+    assert.match(sentMessages[0].text, /already have a registered salon: \*Glow Studio Harare\*/i);
+    assert.match(sentMessages[0].text, /BOOK%207K9P/);
+
+    // 4. Option 7 (LINK) gives owner sharing instructions + 3-step client booking card
+    sentMessages.length = 0;
+    await routeMessage(MOCK_TENANT.owner_phone, '7');
+    assert.equal(sentMessages.length, 2);
+    assert.match(sentMessages[0].text, /How to share it with your clients/i);
+    assert.match(sentMessages[1].text, /Just press Send/i);
+    assert.match(sentMessages[1].text, /no need to erase or edit it/i);
+    assert.match(sentMessages[1].text, /BOOK%207K9P/);
   });
 });

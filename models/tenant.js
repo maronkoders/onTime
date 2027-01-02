@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const subscriptionModel = require('./subscription');
 
 async function findByPhone(phone) {
   const result = await db.query('SELECT * FROM tenants WHERE owner_phone = $1', [phone]);
@@ -24,12 +25,14 @@ async function create({
   serviceProviderTypeId = null,
   latitude = null,
   longitude = null,
+  trialEndsAt = null,
 }) {
+  const trialEndsIso = trialEndsAt ? new Date(trialEndsAt).toISOString() : null;
   const result = await db.query(
-    `INSERT INTO tenants (name, location, owner_phone, booking_code, working_hours, service_provider_type_id, latitude, longitude)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    `INSERT INTO tenants (name, location, owner_phone, booking_code, working_hours, service_provider_type_id, latitude, longitude, trial_ends_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE(($9::timestamptz AT TIME ZONE 'UTC'), NOW() + INTERVAL '14 days'))
      RETURNING *`,
-    [name, location, ownerPhone, bookingCode, JSON.stringify(workingHours), serviceProviderTypeId, latitude, longitude]
+    [name, location, ownerPhone, bookingCode, JSON.stringify(workingHours), serviceProviderTypeId, latitude, longitude, trialEndsIso]
   );
   return result.rows[0];
 }
@@ -126,26 +129,60 @@ async function deactivateTenant(tenantId) {
 }
 
 async function extendTrial(tenantId, days) {
+  const safeDays = parseInt(days, 10);
+  if (!Number.isInteger(safeDays) || safeDays < 1) {
+    throw new Error('Trial extension days must be a positive integer');
+  }
+
   const result = await db.query(
     `UPDATE tenants 
-     SET trial_ends_at = COALESCE(trial_ends_at, NOW()) + INTERVAL '${days} days',
+     SET trial_ends_at = GREATEST(COALESCE(trial_ends_at, NOW()), NOW()) + ($2 * INTERVAL '1 day'),
          subscription_status = 'trial'
      WHERE id = $1 RETURNING *`,
-    [tenantId]
+    [tenantId, safeDays]
   );
-  return result.rows[0];
+  const tenant = result.rows[0] || null;
+  if (!tenant) return null;
+
+  await subscriptionModel.syncWithTenant({
+    tenantId: tenant.id,
+    expiryDate: tenant.trial_ends_at,
+    subscriptionStatus: 'trial',
+    startDate: tenant.created_at || new Date(),
+    resetReminder: true,
+    createNew: false,
+  });
+
+  return tenant;
 }
 
 async function activateSubscription(tenantId, days) {
+  const safeDays = parseInt(days, 10);
+  if (!Number.isInteger(safeDays) || safeDays < 1) {
+    throw new Error('Subscription duration days must be a positive integer');
+  }
+
   const result = await db.query(
     `UPDATE tenants 
-     SET subscription_ends_at = NOW() + INTERVAL '${days} days',
+     SET subscription_ends_at = GREATEST(COALESCE(subscription_ends_at, NOW()), NOW()) + ($2 * INTERVAL '1 day'),
          subscription_status = 'active',
          is_active = TRUE
      WHERE id = $1 RETURNING *`,
-    [tenantId]
+    [tenantId, safeDays]
   );
-  return result.rows[0];
+  const tenant = result.rows[0] || null;
+  if (!tenant) return null;
+
+  await subscriptionModel.syncWithTenant({
+    tenantId: tenant.id,
+    expiryDate: tenant.subscription_ends_at,
+    subscriptionStatus: 'active',
+    startDate: new Date(),
+    resetReminder: true,
+    createNew: true,
+  });
+
+  return tenant;
 }
 
 const DEFAULT_DEPOSIT_POLICY =

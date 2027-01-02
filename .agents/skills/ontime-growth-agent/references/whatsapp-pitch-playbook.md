@@ -54,7 +54,7 @@ When the prospect replies (e.g., *"Manually in DMs"*, *"Tell me more"*, *"How do
    - **"My clients prefer chatting on WhatsApp, not downloading apps."**
      > That's the best part — **everything stays 100% inside WhatsApp**. Clients never leave WhatsApp or install anything, and you still get their WhatsApp link on every booking if you ever want to chat directly.
    - **"Can I see how it looks first?"**
-     > Share the demo video (`ontime-demo.mp4` or a short clip) or let them test a live demo booking code on the OnTime Bot (`https://wa.me/263786546723?text=book%20<DEMO_CODE>`).
+     > Share the demo video (`ontime-demo.mp4` or a short clip) or let them test a live demo booking link on the OnTime Bot (`https://wa.me/263786546723?text=To%20get%20started%2C%20send%20this%20message%20to%20start%20booking%20-%20BOOK%20<DEMO_CODE>`).
 
 ---
 
@@ -74,8 +74,8 @@ OnTime binds `tenants.owner_phone` to **the phone number that sends `register`**
 
 ### Alternative Method: Self-Serve via WhatsApp Bot
 If the prospect prefers setting it up themselves right on the OnTime WhatsApp Bot, draft this message in their chat:
-> Awesome! Just tap this link from your WhatsApp and send **REGISTER** — the OnTime Bot will guide you step-by-step in 60 seconds:
-> `https://wa.me/263786546723?text=register`
+> Awesome! Just tap this link from your WhatsApp and press **Send** on the pre-filled message (no need to erase or edit it) — the OnTime Bot will guide you step-by-step in under 2 minutes:
+> `https://wa.me/263786546723?text=To%20get%20started%2C%20send%20this%20message%20to%20register%20your%20business%20on%20OnTime%20-%20REGISTER`
 
 ---
 

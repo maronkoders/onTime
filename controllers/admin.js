@@ -8,7 +8,17 @@ const appointmentModel = require('../models/appointment');
 const sessionService = require('../services/session');
 const { sendMessage } = require('../services/whatsapp');
 const { generateServiceSetupLink } = require('../services/serviceImporter');
-const { generateBookingCode, formatCurrency, formatEmojiNumber, formatInvalidOptionMessage, formatSalonName, formatServiceTable, generateBookingLink } = require('../utils/helpers');
+const {
+  generateBookingCode,
+  formatCurrency,
+  formatEmojiNumber,
+  formatInvalidOptionMessage,
+  formatSalonName,
+  formatServiceTable,
+  generateBookingLink,
+  buildShareableBookingCard,
+  buildWelcomeMessage,
+} = require('../utils/helpers');
 const { formatDateTime, toHarareTime, formatTime, todayHarare, HARARE_OFFSET_HOURS, formatDateLong } = require('../utils/time');
 const logger = require('../utils/logger');
 const PDFDocument = require('pdfkit');
@@ -41,16 +51,6 @@ const COMMAND_MAP = {
   13: 'pending',
 };
 
-function buildShareableBookingCard(tenant, bookingLink) {
-  const locationLine = tenant.location ? `📍 ${tenant.location}\n\n` : '\n';
-  return (
-    `💇 *Book your appointment at ${tenant.name}!*\n` +
-    locationLine +
-    `Tap the link below to pick your service, date & time in seconds:\n` +
-    `${bookingLink}`
-  );
-}
-
 async function sendShareableBookingCard(phone, tenant, bookingLink) {
   const link = bookingLink || generateBookingLink(process.env.BOT_PHONE_NUMBER, tenant.booking_code);
   return sendMessage(phone, buildShareableBookingCard(tenant, link));
@@ -61,17 +61,7 @@ async function handleAdminMessage(phone, body, session, tenant) {
   if (!tenant || tenant.owner_phone !== phone) {
     // Not authenticated as salon owner - treat as client message
     const { sendMessage } = require('../services/whatsapp');
-    return sendMessage(
-      phone,
-      `👋 Welcome to *OnTime* — your salon booking assistant!\n\n` +
-      `*For Clients:*\n` +
-      `📅 *Book <CODE>* — Ask your salon, hairdresser, or barber for their booking link or 4-character booking ID, then send e.g. *BOOK 7K9P*\n` +
-      `📋 *My appointment* — View your upcoming bookings\n` +
-      `❌ *Cancel <id>* — Cancel a booking\n\n` +
-      `*For Salon Owners:*\n` +
-      `Type *REGISTER* to set up your salon.\n\n` +
-      `Get started now!`
-    );
+    return sendMessage(phone, buildWelcomeMessage(process.env.BOT_PHONE_NUMBER));
   }
 
   // Check subscription status
@@ -107,7 +97,7 @@ async function handleAdminMessage(phone, body, session, tenant) {
       message += `Your salon account has been deactivated.\n\n` +
         `Please contact support to reactivate your account.`;
     } else if (subscriptionStatus.trialEnded) {
-      const trialEndDate = new Date(tenant.trial_ends_at).toLocaleDateString();
+      const trialEndDate = new Date(tenant.trial_ends_at).toLocaleDateString('en-US', { timeZone: 'Africa/Harare' });
       message += `Your *free trial* ended on ${trialEndDate}.\n\n` +
         `💡 *Don't lose your clients!*\n` +
         `Your booking link is no longer accepting appointments. Reactivate now to keep your salon running 24/7.\n\n` +
@@ -122,7 +112,7 @@ async function handleAdminMessage(phone, body, session, tenant) {
         `   Example: *ABC salon PAID 10 innbucks*\n\n` +
         `Your account will be activated within 30 minutes! 🚀`;
     } else if (subscriptionStatus.subscriptionEnded) {
-      const subEndDate = new Date(tenant.subscription_ends_at).toLocaleDateString();
+      const subEndDate = new Date(tenant.subscription_ends_at).toLocaleDateString('en-US', { timeZone: 'Africa/Harare' });
       message += `Your subscription expired on ${subEndDate}.\n\n` +
         `💡 *Your clients are waiting!*\n` +
         `Reactivate now to restore your booking system.\n\n` +
@@ -189,7 +179,11 @@ async function handleAdminMessage(phone, body, session, tenant) {
     const link = generateBookingLink(process.env.BOT_PHONE_NUMBER, tenant.booking_code);
     await sendMessage(
       phone,
-      `📎 *Your Ready-to-Share Booking Link*\n\nForward the next message straight to your clients, WhatsApp Status, or social media bio so they can book in 1 tap:`
+      `📎 *Your Ready-to-Share Booking Link*\n\n` +
+      `*How to share it with your clients:*\n` +
+      `• Forward the next message directly to clients or post it on your WhatsApp Status\n` +
+      `• Paste the link into your Instagram, TikTok, or Facebook bio\n\n` +
+      `💡 _When clients tap the link, a clear booking message is pre-filled for them — they just press *Send* to start booking with *${tenant.name}*._`
     );
     return sendShareableBookingCard(phone, tenant, link);
   }
@@ -302,7 +296,7 @@ async function startRegistration(phone) {
       phone,
       `✅ You already have a registered salon: *${existingTenant.name}*\n\n` +
       `📍 Location: ${existingTenant.location || 'Not set'}\n` +
-      `🔗 Booking Link:\n${bookingLink}\n\n` +
+      `🔗 Client Booking Link _(clients tap & press Send)_:\n${bookingLink}\n\n` +
       `Type *7* for a ready-to-forward client invite or *HELP* to see your salon menu.`
     );
   }
@@ -314,7 +308,15 @@ async function startRegistration(phone) {
   });
   return sendMessage(
     phone,
-    `🎉 Welcome to *OnTime* - Salon Booking System!\n\nLet's set up your salon. What is your *salon name*?`
+    `🎉 Welcome to *OnTime* — Your WhatsApp Booking Assistant!\n\n` +
+    `Let's set up your business in *4 quick steps* (takes ~2 minutes):\n` +
+    `1️⃣ Business / salon name\n` +
+    `2️⃣ Physical address & optional GPS pin\n` +
+    `3️⃣ Working hours\n` +
+    `4️⃣ Your first service & price\n\n` +
+    `Once done, you'll receive your own *client booking link* to share on WhatsApp, Instagram & TikTok — clients just tap it and press *Send* to book 24/7.\n` +
+    `_(Type *BACK* anytime to edit a previous step, or *CANCEL* to stop.)_\n\n` +
+    `👉 Step 1: What is your *salon name*?`
   );
 }
 
@@ -707,11 +709,15 @@ async function completeSalonRegistration(phone, session, servicesToCreate, { fin
         `✅ *Registration Complete!*\n\n` +
         `Your salon *${existingTenant.name}* is already registered and ready to use!\n\n` +
         `📍 Location: ${existingTenant.location || 'Not set'}\n` +
-        `🔗 Booking Link:\n${existingLink}\n\n` +
+        `🔗 Client Booking Link _(clients tap & press Send)_:\n${existingLink}\n\n` +
         `Type *HELP* to see your salon menu or forward the next message to your clients!`
       );
       return sendShareableBookingCard(phone, existingTenant, existingLink);
     }
+
+    const trialPeriodDays = await systemSettingsModel.getTrialPeriodDays();
+    const trialStartDate = new Date();
+    const trialExpiryDate = new Date(trialStartDate.getTime() + trialPeriodDays * 24 * 60 * 60 * 1000);
 
     const tenant = await tenantModel.create({
       name: ctx.salon_name,
@@ -722,6 +728,7 @@ async function completeSalonRegistration(phone, session, servicesToCreate, { fin
       serviceProviderTypeId: ctx.service_provider_type_id || null,
       latitude: Number.isFinite(ctx.latitude) ? ctx.latitude : null,
       longitude: Number.isFinite(ctx.longitude) ? ctx.longitude : null,
+      trialEndsAt: trialExpiryDate,
     });
 
     for (const s of servicesToCreate) {
@@ -733,14 +740,10 @@ async function completeSalonRegistration(phone, session, servicesToCreate, { fin
       });
     }
 
-    const trialPeriodDays = await systemSettingsModel.getTrialPeriodDays();
-    const trialExpiryDate = new Date();
-    trialExpiryDate.setDate(trialExpiryDate.getDate() + trialPeriodDays);
-
     await subscriptionModel.create({
       tenantId: tenant.id,
-      startDate: new Date(),
-      expiryDate: trialExpiryDate,
+      startDate: trialStartDate,
+      expiryDate: tenant.trial_ends_at || trialExpiryDate,
       subscriptionStatus: 'trial',
     });
 
@@ -772,12 +775,13 @@ async function completeSalonRegistration(phone, session, servicesToCreate, { fin
       `👔 You are now the verified owner of *${tenant.name}*!\n\n` +
       `🎁 *FREE TRIAL PERIOD* 🎁\n` +
       `You have *${trialPeriodDays} days* to try all features for FREE!\n` +
-      `Your trial expires on: *${trialExpiryDate.toLocaleDateString()}*\n\n` +
+      `Your trial expires on: *${trialExpiryDate.toLocaleDateString('en-US', { timeZone: 'Africa/Harare' })}*\n\n` +
       `📍 Location: ${tenant.location}\n` +
       `${gpsLine}` +
       `${serviceSummary}\n\n` +
       `🌐 *Add / Edit All Services (Simple Web Form):*\n${setupLink}\n_(Link valid for 24 hours)_\n\n` +
-      `📲 *Easy Sharing:* Forward the next message directly to your clients, WhatsApp Status, or Instagram/TikTok bio — they just tap the link to book!\n\n` +
+      `📲 *How to Start Getting Bookings:*\n` +
+      `Forward the next message directly to your clients, post it on WhatsApp Status, or paste the link in your Instagram/TikTok bio. When clients tap it, a booking message is pre-filled for them — they just press *Send*!\n\n` +
       `${nextStepLine}`
     );
 
@@ -844,7 +848,7 @@ async function handleMoreServices(phone, body, session) {
     await sendMessage(
       phone,
       `🎉 *Setup complete!* Your salon is ready to accept bookings.\n\n` +
-      `📲 Forward the message below straight to your clients, WhatsApp Status, or social bio so they can book in 1 tap.\n\n` +
+      `📲 Forward the message below straight to your clients, WhatsApp Status, or social bio — they just tap the link and press *Send* to book.\n\n` +
       `Type *HELP* or *9* anytime to see all commands.`
     );
     if (tenant) {
@@ -1365,7 +1369,7 @@ async function showHelp(phone, tenant) {
     `Type the *NUMBER* to select.\n` +
     `_Type *BACK* at any time to return to this menu_\n` +
     `_Type *CANCEL* to exit current operation_\n\n` +
-    `📲 *Your Shareable Booking Link* _(copy or forward to clients, WhatsApp Status, IG & TikTok bio)_:\n${link}`
+    `📲 *Your Shareable Booking Link* _(copy or forward to clients, WhatsApp Status, IG & TikTok bio — clients just tap & press Send to book)_:\n${link}`
   );
 }
 

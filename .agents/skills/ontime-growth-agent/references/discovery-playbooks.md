@@ -41,7 +41,7 @@ Only add prospects who meet **all** criteria:
 1. Located in **Harare** (or Zimbabwe if the user broadens scope).
 2. Actively posting or accepting appointments (hairdresser, nail tech, or barber).
 3. Has a visible **Zimbabwe mobile/WhatsApp number** (`077...`, `078...`, `071...`, `073...`, or `+2637...`).
-4. Does **not** already use an automated OnTime link (`wa.me/...text=book`).
+4. Does **not** already use an automated OnTime link (`wa.me/...BOOK%20...` or `wa.me/...text=book`).
 
 ---
 

@@ -195,7 +195,11 @@ This means the project is not just a generic REST app; it is a stateful WhatsApp
 
 ### 1. Salon registration flow
 
-A salon owner sends `register`.
+A salon owner sends `register` (or taps the self-serve registration link):
+
+```text
+https://wa.me/<BOT_PHONE_NUMBER>?text=To%20get%20started%2C%20send%20this%20message%20to%20register%20your%20business%20on%20OnTime%20-%20REGISTER
+```
 
 The app then collects information over WhatsApp such as:
 
@@ -224,13 +228,13 @@ This logic is handled mainly by `controllers/admin.js`.
 
 ### 3. Client booking flow
 
-A client enters the system either through a booking link like:
+A client enters the system either through a pre-filled booking CTA link like:
 
 ```text
-https://wa.me/<BOT_PHONE_NUMBER>?text=book%20ABC12345
+https://wa.me/<BOT_PHONE_NUMBER>?text=To%20get%20started%2C%20send%20this%20message%20to%20start%20booking%20-%20BOOK%207K9P
 ```
 
-or by interacting with a salon that already knows their number.
+(legacy `book <CODE>` links and manual `BOOK 7K9P` messages remain fully supported) or by interacting with a salon that already knows their number.
 
 The client flow usually includes:
 

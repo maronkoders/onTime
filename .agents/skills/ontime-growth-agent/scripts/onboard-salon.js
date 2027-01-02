@@ -173,7 +173,7 @@ async function main() {
     `🎁 *${trialDays}-Day Free Trial Active*\n` +
     `📍 ${location}\n\n` +
     `*Services loaded:*\n${serviceSummary}\n\n` +
-    `📎 *Your Client Booking Link* (paste this in your TikTok / Instagram bio):\n${bookingLink}\n\n` +
+    `📎 *Your Client Booking Link* (paste this in your TikTok / Instagram bio or WhatsApp Status — clients just tap & press *Send* on the pre-filled message to book):\n${bookingLink}\n\n` +
     `🤖 *Manage your salon anytime on the OnTime WhatsApp Bot:*\n` +
     `Tap here from your phone to open your owner menu:\n${botHelpLink}\n\n` +
     `Whenever a client books, reschedules, or cancels, the OnTime Bot will notify you instantly on WhatsApp! Let me know if you want to tweak any prices or hours. 💇‍♀️✨`;
@@ -189,6 +189,10 @@ async function main() {
     return;
   }
 
+  // Compute trial period up front so tenants.trial_ends_at and subscriptions.expiry_date stay synced
+  const trialStart = new Date();
+  const trialExpiry = new Date(trialStart.getTime() + trialDays * 24 * 60 * 60 * 1000);
+
   // Create tenant
   const tenant = await tenantModel.create({
     name,
@@ -196,6 +200,7 @@ async function main() {
     ownerPhone,
     bookingCode,
     workingHours,
+    trialEndsAt: trialExpiry,
   });
 
   // Create services
@@ -211,12 +216,10 @@ async function main() {
   }
 
   // Create trial subscription
-  const trialExpiry = new Date();
-  trialExpiry.setDate(trialExpiry.getDate() + trialDays);
   await subscriptionModel.create({
     tenantId: tenant.id,
-    startDate: new Date(),
-    expiryDate: trialExpiry,
+    startDate: trialStart,
+    expiryDate: tenant.trial_ends_at || trialExpiry,
     subscriptionStatus: 'trial',
   });
 
