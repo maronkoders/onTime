@@ -4,7 +4,13 @@ const appointmentModel = require('../models/appointment');
 const sessionService = require('../services/session');
 const adminController = require('./admin');
 const clientController = require('./client');
-const { normalizePhone } = require('../utils/helpers');
+const {
+  normalizePhone,
+  extractBookingCode,
+  isRegisterCommand,
+  generateBookingLink,
+  generateRegisterLink,
+} = require('../utils/helpers');
 const logger = require('../utils/logger');
 
 async function handleIncoming(req, res) {
@@ -64,17 +70,18 @@ async function routeMessage(phone, body = '', media = null, phoneAliases = []) {
   // Check if user is a salon owner
   const tenant = await tenantModel.findByPhone(phone);
 
-  // --- Handle "register" command ---
-  if (cleanCommand === 'register') {
+  const hasActiveSession = Boolean(session && session.state);
+
+  // --- Handle "register" command / CTA link ---
+  if (isRegisterCommand(safeBody, { hasActiveSession })) {
     if (tenant) {
       await sessionService.clearSession(phone);
       const { sendMessage } = require('../services/whatsapp');
-      const { generateBookingLink } = require('../utils/helpers');
       const link = generateBookingLink(process.env.BOT_PHONE_NUMBER, tenant.booking_code);
       return sendMessage(
         phone,
         `You already have a registered salon: *${tenant.name}*.\n\n` +
-        `🔗 Your booking link:\n${link}\n\n` +
+        `🔗 Your client booking link _(clients just tap & press Send)_:\n${link}\n\n` +
         `Type *7* for a ready-to-forward client invite or *HELP* for all commands.`
       );
     }
@@ -88,19 +95,19 @@ async function routeMessage(phone, body = '', media = null, phoneAliases = []) {
       return adminController.handleAdminMessage(phone, 'edit_services', null, tenant);
     }
     const { sendMessage } = require('../services/whatsapp');
+    const registerLink = generateRegisterLink(process.env.BOT_PHONE_NUMBER);
     return sendMessage(
       phone,
       `❌ You don't have a registered salon linked to this WhatsApp number.\n\n` +
-      `Type *REGISTER* to set up your salon first.`
+      `Type *REGISTER* (or tap the link below and press *Send*) to set up your salon first:\n${registerLink}`
     );
   }
 
-  // --- Handle "book <CODE>" command ---
-  if (lowerBody.startsWith('book ')) {
-    const code = safeBody.substring(5).trim();
-    if (code) {
-      return clientController.startBooking(phone, code);
-    }
+  // --- Handle "book <CODE>" command / CTA link ---
+  const allowBareBookingCommand = !(session && session.role === 'admin' && session.state);
+  const bookingCode = extractBookingCode(safeBody, { allowBareCommand: allowBareBookingCommand });
+  if (bookingCode) {
+    return clientController.startBooking(phone, bookingCode);
   }
 
   // --- Check if client has an active pending_payment booking awaiting Proof of Payment ---

@@ -173,7 +173,7 @@ async function main() {
     `🎁 *${trialDays}-Day Free Trial Active*\n` +
     `📍 ${location}\n\n` +
     `*Services loaded:*\n${serviceSummary}\n\n` +
-    `📎 *Your Client Booking Link* (paste this in your TikTok / Instagram bio):\n${bookingLink}\n\n` +
+    `📎 *Your Client Booking Link* (paste this in your TikTok / Instagram bio or WhatsApp Status — clients just tap & press *Send* on the pre-filled message to book):\n${bookingLink}\n\n` +
     `🤖 *Manage your salon anytime on the OnTime WhatsApp Bot:*\n` +
     `Tap here from your phone to open your owner menu:\n${botHelpLink}\n\n` +
     `Whenever a client books, reschedules, or cancels, the OnTime Bot will notify you instantly on WhatsApp! Let me know if you want to tweak any prices or hours. 💇‍♀️✨`;

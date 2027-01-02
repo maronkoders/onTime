@@ -6,7 +6,7 @@ const serviceModel = require('../models/service');
 const serviceProviderTypeModel = require('../models/serviceProviderType');
 const { sendMessage } = require('../services/whatsapp');
 const { verifySetupToken } = require('../services/serviceImporter');
-const { generateBookingLink } = require('../utils/helpers');
+const { generateBookingLink, buildShareableBookingCard, encodeWhatsAppText } = require('../utils/helpers');
 const logger = require('../utils/logger');
 
 const MAX_SALON_SERVICES = 100;
@@ -75,11 +75,7 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
 
   const initialServicesJson = JSON.stringify(initialServices).replace(/</g, '\\u003c');
   const depositConfigJson = JSON.stringify(depositConfig).replace(/</g, '\\u003c');
-  const shareText = encodeURIComponent(
-    `💇 Book your appointment at ${tenant.name}!\n` +
-    (tenant.location ? `📍 ${tenant.location}\n\n` : '\n') +
-    `Tap the link below to pick your service, date & time in seconds:\n${bookingLink}`
-  );
+  const shareText = encodeWhatsAppText(buildShareableBookingCard(tenant, bookingLink));
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -921,7 +917,7 @@ function renderEditorPage({ tenant, services, token, bookingLink, providerBehavi
     function copyBookingLink() {
       if (navigator.clipboard) {
         navigator.clipboard.writeText(BOOKING_LINK).then(() => {
-          alert('Booking link copied! Paste it in your WhatsApp Status or bio.');
+          alert('Booking link copied! Paste it in your WhatsApp Status or social bio — clients just tap and press Send to book.');
         });
       }
     }
